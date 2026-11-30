@@ -20,7 +20,7 @@ if (isSilentRestore) {
     console.log('[CLI] Running in silent auto-restore mode...');
     try {
       vault.init();
-      const result = await injector.restoreAllFromVault();
+      const result = await injector.restoreAllFromVault({ onlyMissing: true });
       console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} covers restored.`);
     } catch (err) {
       console.error('[CLI] Error during silent restore:', err.message);

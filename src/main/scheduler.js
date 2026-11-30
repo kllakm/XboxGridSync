@@ -64,7 +64,7 @@ class TaskSchedulerManager {
   <Triggers>
     <LogonTrigger>
       <Enabled>true</Enabled>
-      <Delay>PT5S</Delay>
+      <Delay>PT45S</Delay>
     </LogonTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>

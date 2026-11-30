@@ -391,10 +391,9 @@ window.ModalManager = {
           );
 
           if (res.success) {
-            window.showToast(
+            window.maybeShowXboxRefreshToast(
               'Artwork Injected!',
-              `Lossless 1:1 square PNG saved to Xbox App & Vault for "${this.currentOverrideGame.title}".`,
-              'success'
+              `Lossless 1:1 square PNG saved to Xbox App & Vault for "${this.currentOverrideGame.title}".`
             );
             if (this.onOverrideApplyCallback) {
               this.onOverrideApplyCallback(this.currentOverrideGame.id, res.coverUrl);
@@ -790,12 +789,12 @@ window.ModalManager = {
 
     if (restartXboxBtn) {
       restartXboxBtn.addEventListener('click', async () => {
-        window.showToast('Xbox App', 'Restarting Xbox PC App...', 'info');
+        window.showToast('Xbox App', 'Refreshing Xbox PC App UI & artwork cache...', 'info');
         const res = await window.api.restartXboxApp();
         if (res.success) {
-          window.showToast('Xbox App', 'Xbox PC App restarted.', 'success');
+          window.showToast('Xbox App', res.message || 'Xbox PC App refreshed safely.', 'success');
         } else {
-          window.showToast('Notice', res.message || 'Xbox App restarted.', 'info');
+          window.showToast('Notice', res.error || res.message || 'Could not refresh Xbox App.', 'warning');
         }
       });
     }

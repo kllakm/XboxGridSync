@@ -15,18 +15,18 @@ window.state = state;
 // ============================================================================
 // Toast Notification Utility
 // ============================================================================
-window.showToast = function (title, message, type = 'info') {
+window.showToast = function (title, message, type = 'info', options = {}) {
   const container = document.getElementById('toastContainer');
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
 
   const iconSvg = type === 'success'
-    ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>`
+    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`
     : type === 'warning'
-      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
+      ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
       : type === 'error'
-        ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`
-        : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`;
+        ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`
+        : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`;
 
   toast.innerHTML = `
     <div class="toast-icon">${iconSvg}</div>
@@ -34,16 +34,94 @@ window.showToast = function (title, message, type = 'info') {
       <div class="toast-title">${title}</div>
       <div class="toast-msg">${message}</div>
     </div>
+    <button type="button" class="toast-close-btn" aria-label="Dismiss notification">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
   `;
 
-  container.appendChild(toast);
-
-  setTimeout(() => {
+  let dismissTimer = null;
+  const dismiss = () => {
+    if (dismissTimer) clearTimeout(dismissTimer);
+    if (!toast.isConnected) return;
     toast.style.opacity = '0';
     toast.style.transform = 'translateY(10px)';
     toast.style.transition = 'all 0.3s ease';
     setTimeout(() => toast.remove(), 300);
-  }, 4500);
+  };
+
+  const closeBtn = toast.querySelector('.toast-close-btn');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+  }
+
+  if (options && options.action && options.action.label) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action-btn';
+    btn.textContent = options.action.label;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof options.action.onClick === 'function') {
+        options.action.onClick(btn, dismiss);
+      }
+    });
+    toast.querySelector('.toast-content').appendChild(btn);
+  }
+
+  container.appendChild(toast);
+
+  const duration = (options && typeof options.duration === 'number')
+    ? options.duration
+    : (options && options.action ? 8000 : 4500);
+  dismissTimer = setTimeout(dismiss, duration);
+};
+
+window.maybeShowXboxRefreshToast = async function (title, message) {
+  let xboxRunning = false;
+  try {
+    if (window.api && window.api.getXboxProcessStatus) {
+      const status = await window.api.getXboxProcessStatus();
+      xboxRunning = !!(status && status.running);
+    }
+  } catch (e) {}
+
+  if (!xboxRunning) {
+    window.showToast(title, message, 'success');
+    return;
+  }
+
+  window.showToast(
+    title,
+    `${message} Xbox App is open — refresh to view updated tiles.`,
+    'success',
+    {
+      action: {
+        label: 'Refresh Xbox App',
+        onClick: async (btn, dismiss) => {
+          btn.disabled = true;
+          btn.textContent = 'Refreshing...';
+          try {
+            const res = await window.api.restartXboxApp();
+            dismiss();
+            window.showToast(
+              res && res.success ? 'Xbox App Refreshed' : 'Refresh Warning',
+              (res && (res.message || res.error)) || 'Xbox PC App refreshed.',
+              res && res.success ? 'success' : 'warning'
+            );
+          } catch (err) {
+            dismiss();
+            window.showToast('Refresh Error', err.message, 'error');
+          }
+        }
+      }
+    }
+  );
 };
 
 // ============================================================================
@@ -402,7 +480,7 @@ async function syncSingleGame(game) {
     const res = await window.api.resolveArtwork(game);
     if (res.success) {
       onGameCoverUpdated(game.id, res.coverUrl);
-      window.showToast('Protected!', `Cover for "${game.title}" saved to Vault and injected into Xbox App.`, 'success');
+      await window.maybeShowXboxRefreshToast('Protected!', `Cover for "${game.title}" saved to Vault and injected into Xbox App.`);
     } else {
       window.showToast('Sync Warning', res.error || 'Failed to resolve artwork', 'warning');
     }
@@ -443,10 +521,9 @@ async function syncAllGames() {
     if (realGames.length === 0) {
       window.showToast('Demo Mode Active', 'Demo Game preview is protected. Click Rescan to discover installed games.', 'info');
     } else {
-      window.showToast(
+      await window.maybeShowXboxRefreshToast(
         'Sync Completed!',
-        `Successfully upgraded and protected ${succeeded}/${results.length} titles in the Xbox PC App.`,
-        'success'
+        `Successfully upgraded and protected ${succeeded}/${results.length} titles in the Xbox PC App.`
       );
     }
   } catch (err) {

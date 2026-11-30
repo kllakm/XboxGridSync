@@ -109,10 +109,30 @@ class ControllerNavigationManager {
     });
 
     window.addEventListener('mousedown', () => {
+      this.clearFocusTooltip();
       if (this.isControllerMode) {
         this.exitControllerMode();
       }
     });
+
+    window.addEventListener('blur', () => {
+      this.clearFocusTooltip();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.clearFocusTooltip();
+      }
+    });
+  }
+
+  clearFocusTooltip() {
+    if (this._tooltipTimer) {
+      clearTimeout(this._tooltipTimer);
+      this._tooltipTimer = null;
+    }
+    const existingTip = document.getElementById('xboxFocusTooltip');
+    if (existingTip) existingTip.remove();
   }
 
   enterControllerMode() {
@@ -124,13 +144,14 @@ class ControllerNavigationManager {
     if (!this.currentFocusedElement || !document.body.contains(this.currentFocusedElement) || !this.isElementVisible(this.currentFocusedElement)) {
       this.focusDefaultElement();
     } else {
-      this.setFocus(this.currentFocusedElement);
+      this.setFocus(this.currentFocusedElement, { suppressTooltip: true });
     }
 
     this.updateHudHints();
   }
 
   exitControllerMode() {
+    this.clearFocusTooltip();
     if (!this.isControllerMode) return;
     this.isControllerMode = false;
     document.body.classList.remove('controller-mode');
@@ -416,32 +437,54 @@ class ControllerNavigationManager {
     const focusables = this.getFocusableElements();
     if (focusables.length === 0) return;
 
-    // Prefer first game card if in library
+    // 1. Prefer first game card if in library
     const firstGame = focusables.find(el => el.classList.contains('game-card'));
     if (firstGame) {
-      this.setFocus(firstGame);
+      this.setFocus(firstGame, { suppressTooltip: true });
       return;
     }
 
-    // In settings/modal, prefer primary button or active option
+    // 2. Prefer segmented tab (even while library scan is populating)
+    const activeTab = focusables.find(el => el.classList.contains('segmented-tab') && el.classList.contains('active')) ||
+      focusables.find(el => el.classList.contains('segmented-tab'));
+    if (activeTab) {
+      this.setFocus(activeTab, { suppressTooltip: true });
+      return;
+    }
+
+    // 3. Prefer filter pill
+    const firstFilterPill = focusables.find(el => el.classList.contains('filter-pill'));
+    if (firstFilterPill) {
+      this.setFocus(firstFilterPill, { suppressTooltip: true });
+      return;
+    }
+
+    // 4. In settings/modal, prefer primary button
     const primaryBtn = focusables.find(el => el.classList.contains('btn-primary'));
     if (primaryBtn) {
-      this.setFocus(primaryBtn);
+      this.setFocus(primaryBtn, { suppressTooltip: true });
       return;
     }
 
-    // In studio, prefer search input or first match item
+    // 5. In studio, prefer first match item
     const matchItem = focusables.find(el => el.classList.contains('match-item'));
     if (matchItem) {
-      this.setFocus(matchItem);
+      this.setFocus(matchItem, { suppressTooltip: true });
       return;
     }
 
-    // Otherwise choose first visible item
-    this.setFocus(focusables[0]);
+    // 6. Avoid landing initial focus on top-bar tooltip icons (such as #fseShieldIcon) when other controls exist
+    const nonTopControl = focusables.find(el =>
+      el.id !== 'fseShieldIcon' &&
+      !el.classList.contains('fse-nav-icon-btn') &&
+      el.id !== 'btnToggleSidebar' &&
+      el.id !== 'btnToggleFse' &&
+      el.id !== 'btnTitlebarDonate'
+    );
+    this.setFocus(nonTopControl || focusables[0], { suppressTooltip: true });
   }
 
-  setFocus(el) {
+  setFocus(el, options = {}) {
     if (!el) return;
 
     if (this.currentFocusedElement && this.currentFocusedElement !== el) {
@@ -458,13 +501,8 @@ class ControllerNavigationManager {
       }
     }
 
-    // Delayed tooltip under top menu items when controller rests on them
-    if (this._tooltipTimer) {
-      clearTimeout(this._tooltipTimer);
-      this._tooltipTimer = null;
-    }
-    const existingTip = document.getElementById('xboxFocusTooltip');
-    if (existingTip) existingTip.remove();
+    // Delayed tooltip under top menu items when controller explicitly navigates onto them
+    this.clearFocusTooltip();
 
     const isTopItem = el.classList.contains('fse-nav-icon-btn') ||
       el.id === 'fseShieldIcon' ||
@@ -472,9 +510,9 @@ class ControllerNavigationManager {
       el.id === 'btnToggleSidebar' ||
       el.id === 'btnTitlebarDonate';
     const tipText = el.getAttribute('title') || el.getAttribute('aria-label');
-    if (isTopItem && tipText) {
+    if (!options.suppressTooltip && this.isControllerMode && isTopItem && tipText) {
       this._tooltipTimer = setTimeout(() => {
-        if (this.currentFocusedElement !== el) return;
+        if (!this.isControllerMode || this.currentFocusedElement !== el || !this.isElementVisible(el)) return;
         const tip = document.createElement('div');
         tip.id = 'xboxFocusTooltip';
         tip.className = 'xbox-focus-tooltip';
@@ -744,6 +782,7 @@ class ControllerNavigationManager {
 
   handleButtonA() {
     if (!this.currentFocusedElement) return;
+    this.clearFocusTooltip();
 
     const el = this.currentFocusedElement;
 

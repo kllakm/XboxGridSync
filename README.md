@@ -213,6 +213,18 @@ npm run pack
 
 ## Changelog
 
+### [v1.10.4] - 2026-11-30
+- **Gaming Services & Steam Library Stability Hardening:**
+  - Stopped terminating `XboxAppServices.exe` and `XboxPcTray.exe`, and stopped deleting `AsyncCache.db` and WebView2 `Code Cache`, protecting third-party Steam library discovery and Gaming Services integrations.
+  - Updated `clearImageCache()` so it never force-kills the Xbox PC App during syncs or background runs and leaves open database files untouched while `XboxPcApp.exe` is running.
+  - Made `--restore-silent` and `watcher.js` surgical (`onlyMissing: true`): background restoration now verifies games/shortcuts are still active in Xbox App manifests, only writes covers that are missing on disk, and skips cache purging when zero covers need restoring.
+  - Increased the Task Scheduler `<LogonTrigger>` delay from `PT5S` to `PT45S` to avoid colliding with Windows boot and Gaming Services startup, and made `src/main/scanner.js` strictly read-only toward Xbox App manifest files.
+- **Safe 1-Click "Refresh Xbox App" Toast Action & Consistent Toast Design:**
+  - When syncing or editing covers while `XboxPcApp.exe` is open, success notifications now offer a one-click **Refresh Xbox App** button that cleanly refreshes only the UI processes and thumbnail caches (`LocalCache\ImageCache` + WebView2 HTTP `Cache`) without touching Gaming Services.
+  - Restyled all toast notifications across the app to match the Settings design language (`#1e2023` surface, subtle `1px` border, `10px` radius, `Segoe UI` `14.5px`/`13px` typography, semantic icon badges, close `×` button, and Xbox-styled action buttons).
+- **Fixed FSE Startup Shield Tooltip Bug:**
+  - Updated `focusDefaultElement()` and tooltip lifecycle in `src/renderer/js/gamepad.js` so initial FSE launch never focuses `#fseShieldIcon` or triggers a stuck tooltip, and switching to mouse/blur/hidden/button press clears `#xboxFocusTooltip` immediately.
+
 ### [v1.10.3] - 2026-11-26
 - **Whole-Page Library Scrolling & Sticky FSE Top Menu:**
   - Moved primary library scrolling to the full page container (`.xbox-main-column`) in both Desktop and Fullscreen Experience (FSE) modes so the `My games / Pending sync / Protected` tabs, launcher filters, and sort/view bar scroll cleanly alongside the game grid.

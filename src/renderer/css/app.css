@@ -5508,3 +5508,127 @@ body.controller-mode .switch.controller-focused,
 body.controller-mode .switch:focus {
   outline: none !important;
 }
+
+
+/* ==========================================================================
+   v1.10.4: Xbox Settings Design Language Toast Notifications
+   ========================================================================== */
+.toast-container {
+  bottom: 24px;
+  right: 24px;
+  gap: 12px;
+}
+
+.toast {
+  background: #1e2023 !important;
+  border: 1px solid rgba(255, 255, 255, 0.07) !important;
+  border-radius: 10px !important;
+  padding: 16px 16px 16px 18px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.34) !important;
+  align-items: flex-start !important;
+  gap: 14px !important;
+  min-width: 320px !important;
+  max-width: 420px !important;
+}
+
+.toast-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+}
+
+.toast.success .toast-icon {
+  background: rgba(16, 124, 16, 0.24);
+  color: #4ade80;
+}
+
+.toast.warning .toast-icon {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.toast.error .toast-icon {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.toast.info .toast-icon {
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.toast-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.toast-title {
+  font-family: var(--font-family) !important;
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  line-height: 1.3 !important;
+}
+
+.toast-msg {
+  font-family: var(--font-family) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  color: rgba(255, 255, 255, 0.64) !important;
+  line-height: 1.45 !important;
+}
+
+.toast-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: -4px -4px 0 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.toast-close-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.toast-action-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.toast-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.21);
+}
+
+.toast-action-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

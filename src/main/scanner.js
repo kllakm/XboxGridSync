@@ -626,17 +626,6 @@ class GameScanner {
               });
             }
 
-            // Prune any identified ghost keys from this manifest on disk
-            if (isCustom && pruneKeys.length > 0) {
-              try {
-                if (typeof root.gameCache === 'object' && !Array.isArray(root.gameCache)) {
-                  for (const pk of pruneKeys) {
-                    delete root.gameCache[pk];
-                  }
-                  fs.writeFileSync(mPath, JSON.stringify(root, null, 2), 'utf8');
-                }
-              } catch (e) {}
-            }
           } catch (e) {
             console.warn(`[Scanner] Warning parsing ${mPath}:`, e.message);
           }
