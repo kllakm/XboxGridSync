@@ -141,13 +141,23 @@ class XboxAppInjector {
     });
   }
 
+  async waitForXboxUiExit(timeoutMs = 2500) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const running = await this.isXboxAppRunningAsync();
+      if (!running) return true;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return !(await this.isXboxAppRunningAsync());
+  }
+
   async restartXboxApp() {
     console.log('[Injector] Refreshing Xbox PC App UI & artwork cache safely...');
     try {
       await this.terminateXboxProcessesAsync();
-      await new Promise(r => setTimeout(r, 600));
+      await this.waitForXboxUiExit(2500);
       await this.clearImageCache({ allowWebViewHttpCache: true });
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 300));
       spawn('cmd.exe', ['/c', 'start', 'xbox:'], {
         detached: true,
         stdio: 'ignore'
@@ -178,19 +188,21 @@ class XboxAppInjector {
   }
 
   // Safely clear Xbox App thumbnail ImageCache (and optionally WebView HTTP cache when UI is closed).
+  // When UI is open, only unlinks loose non-database thumbnail files so live SQLite DBs remain untouched.
   // Never terminates processes and never touches AsyncCache.db or WebView Code Cache.
   async clearImageCache(options = {}) {
     const allowWebViewHttpCache = (typeof options === 'object' && options !== null) ? !!options.allowWebViewHttpCache : false;
     const running = await this.isXboxAppRunningAsync();
-    if (running) {
-      return;
-    }
 
     // 1. Purge LocalCache\ImageCache
     try {
       if (fs.existsSync(this.imageCacheDir)) {
         const files = await fs.promises.readdir(this.imageCacheDir);
+        const dbPattern = /\.(db|db-wal|db-shm|sqlite|sqlite3|journal|lock)$/i;
         for (const file of files) {
+          if (running && (dbPattern.test(file) || /^imagecache\.db/i.test(file))) {
+            continue;
+          }
           try {
             await fs.promises.unlink(path.join(this.imageCacheDir, file));
           } catch (e) {}
@@ -198,6 +210,10 @@ class XboxAppInjector {
       }
     } catch (err) {
       console.warn('[Injector] Could not purge ImageCache:', err.message);
+    }
+
+    if (running) {
+      return;
     }
 
     // 2. Purge Edge WebView2 HTTP Cache only when explicitly requested (e.g. safe UI refresh)

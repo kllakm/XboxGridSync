@@ -448,7 +448,7 @@
             </div>
             <div class="settings-profile-meta">
               <span class="settings-profile-name">Xbox Grid Sync</span>
-              <span class="version-badge" id="settingsPageVersion">v1.10.4</span>
+              <span class="version-badge" id="settingsPageVersion">v1.10.5</span>
             </div>
           </div>
 
@@ -577,6 +577,18 @@
                     </div>
                     <label class="switch" tabindex="0" aria-label="Launch in Fullscreen Mode (FSE)">
                       <input type="checkbox" id="settingFseDefault">
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span class="setting-title">Auto-Refresh Xbox App UI on Sync</span>
+                      <span class="setting-desc">Automatically refreshes the open Xbox PC App window and thumbnail
+                        cache after syncing covers (Gaming Services untouched)</span>
+                    </div>
+                    <label class="switch" tabindex="0" aria-label="Auto-Refresh Xbox App UI on Sync">
+                      <input type="checkbox" id="settingAutoRefreshXbox">
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -709,7 +721,7 @@
                   <div class="setting-row">
                     <div class="setting-label">
                       <span class="setting-title">Check for Updates</span>
-                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.10.4. Queries GitHub releases for
+                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.10.5. Queries GitHub releases for
                         the latest versions.</span>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px;">

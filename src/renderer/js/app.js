@@ -96,6 +96,29 @@ window.maybeShowXboxRefreshToast = async function (title, message) {
     return;
   }
 
+  let autoRefresh = false;
+  try {
+    if (window.api && window.api.getConfig) {
+      const cfg = await window.api.getConfig();
+      autoRefresh = !!(cfg && cfg.autoRefreshXboxApp);
+    }
+  } catch (e) {}
+
+  if (autoRefresh) {
+    window.showToast(title, `${message} Refreshing Xbox PC App UI...`, 'info');
+    try {
+      const res = await window.api.restartXboxApp();
+      window.showToast(
+        res && res.success ? 'Xbox App Refreshed' : 'Refresh Warning',
+        (res && (res.message || res.error)) || 'Xbox PC App refreshed safely.',
+        res && res.success ? 'success' : 'warning'
+      );
+    } catch (err) {
+      window.showToast('Refresh Error', err.message, 'error');
+    }
+    return;
+  }
+
   window.showToast(
     title,
     `${message} Xbox App is open — refresh to view updated tiles.`,

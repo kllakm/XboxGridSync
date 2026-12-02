@@ -106,7 +106,7 @@ class TaskSchedulerManager {
     return xml;
   }
 
-  register(exePath = process.execPath, options = {}) {
+  register(exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, options = {}) {
     const { allowElevation = false } = (typeof options === 'object' && options !== null) ? options : { allowElevation: !!options };
     const { spawnSync } = require('child_process');
     try {
@@ -209,7 +209,7 @@ class TaskSchedulerManager {
       let taskToRun = this.getRegisteredTaskName();
       if (!taskToRun) {
         // When testing trigger explicitly, allow elevation if needed to establish the task
-        const regRes = this.register(process.execPath, { allowElevation: true });
+        const regRes = this.register(process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, { allowElevation: true });
         if (!regRes.success) {
           return regRes;
         }

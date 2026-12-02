@@ -719,6 +719,7 @@ window.ModalManager = {
     const watcherCheck = document.getElementById('settingLiveWatcher');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
     const fseDefaultCheck = document.getElementById('settingFseDefault');
+    const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
 
     const openVaultBtn = document.getElementById('btnOpenVaultFolder');
     const restartXboxBtn = document.getElementById('btnRestartXboxApp');
@@ -730,7 +731,8 @@ window.ModalManager = {
         taskSchedulerEnabled: schedulerCheck ? schedulerCheck.checked : true,
         watchEnabled: watcherCheck ? watcherCheck.checked : true,
         closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
-        fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false
+        fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
+        autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : false
       };
 
       await window.api.setConfig(updated);
@@ -1022,6 +1024,8 @@ window.ModalManager = {
     if (closeToTrayCheck) closeToTrayCheck.checked = !!config.closeToTray;
 
     const fseDefaultCheck = document.getElementById('settingFseDefault');
+    const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
+    if (autoRefreshXboxCheck) autoRefreshXboxCheck.checked = !!config.autoRefreshXboxApp;
     const fseDesc = document.getElementById('settingFseDesc');
     let isHandheld = false;
     try {

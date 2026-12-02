@@ -17,6 +17,7 @@ class ConfigManager {
       taskSchedulerEnabled: true,
       closeToTray: true,
       startMinimized: false,
+      autoRefreshXboxApp: false,
       hasSeenTutorial: false,
       customGames: []
     };

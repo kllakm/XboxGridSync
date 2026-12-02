@@ -213,6 +213,14 @@ npm run pack
 
 ## Changelog
 
+### [v1.10.5] - 2026-12-02
+- **Live Xbox App Artwork Refresh Improvements:**
+  - Enabled safe live thumbnail cache busting in `clearImageCache()` when `XboxPcApp.exe` is running by unlinking only loose non-database image files while strictly keeping `ImageCache.db*`, `AsyncCache.db`, and WebView2 `Code Cache` untouched.
+  - Updated `restartXboxApp()` to wait cleanly (`waitForXboxUiExit`) for Xbox UI processes to release file handles before clearing HTTP/thumbnail caches and relaunching `xbox:`.
+  - Added an optional **Auto-Refresh Xbox App UI on Sync** toggle in **Settings → System** (disabled by default) for users who want open Xbox PC App tiles to refresh automatically after syncing.
+- **Portable Start Menu & Scheduler `%TEMP%` Edge-Case Fix:**
+  - Updated `ensureStartMenuShortcut()` and `TaskSchedulerManager` to prefer `PORTABLE_EXECUTABLE_FILE` and skip creating Windows Start Menu shortcuts pointing into ephemeral `%TEMP%` extraction directories, preventing orphaned dead `.lnk` entries.
+
 ### [v1.10.4] - 2026-11-30
 - **Gaming Services & Steam Library Stability Hardening:**
   - Stopped terminating `XboxAppServices.exe` and `XboxPcTray.exe`, and stopped deleting `AsyncCache.db` and WebView2 `Code Cache`, protecting third-party Steam library discovery and Gaming Services integrations.

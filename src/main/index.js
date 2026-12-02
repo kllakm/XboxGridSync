@@ -35,6 +35,10 @@ app.commandLine.appendSwitch('force-color-profile', 'srgb');
 app.commandLine.appendSwitch('enable-gamepad-button-axis-events');
 app.setAppUserModelId('Xbox Grid Sync');
 
+function getPersistentExePath() {
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+}
+
 function ensureStartMenuShortcut() {
   if (process.platform !== 'win32') return false;
   try {
@@ -49,7 +53,12 @@ function ensureStartMenuShortcut() {
       try { fs.unlinkSync(legacyPortableShortcut); } catch (e) {}
     }
 
-    const targetExe = process.execPath;
+    const targetExe = getPersistentExePath();
+    if (!process.env.PORTABLE_EXECUTABLE_FILE && /\\appdata\\local\\temp\\/i.test(targetExe)) {
+      console.log('[StartMenu] Skipping Start Menu shortcut for ephemeral %TEMP% executable.');
+      return false;
+    }
+
     shell.writeShortcutLink(officialShortcut, 'replace', {
       target: targetExe,
       cwd: path.dirname(targetExe),
@@ -204,7 +213,7 @@ function createWindow() {
   setTimeout(() => {
     try {
       if (config.get('taskSchedulerEnabled') && !scheduler.isRegistered()) {
-        scheduler.register(process.execPath, { allowElevation: false });
+        scheduler.register(getPersistentExePath(), { allowElevation: false });
       }
       ensureStartMenuShortcut();
     } catch (e) {}
@@ -593,7 +602,7 @@ ipcMain.handle('scheduler:status', async () => {
 
 ipcMain.handle('scheduler:setEnabled', async (event, enabled, allowElevation = false) => {
   if (enabled) {
-    return scheduler.register(process.execPath, { allowElevation });
+    return scheduler.register(getPersistentExePath(), { allowElevation });
   } else {
     return scheduler.unregister();
   }
