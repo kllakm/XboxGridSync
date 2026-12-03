@@ -213,6 +213,12 @@ npm run pack
 
 ## Changelog
 
+### [v1.10.6] - 2026-12-03
+- **Update Shield Concurrency & Gaming Services Protection Fix:**
+  - Added `isXboxAppRunning()` (`tasklist` with `windowsHide: true` and `3000ms` timeout) and `scheduleDeferredRestore(reason)` (`15s` polling queue) to `BackgroundWatcher` (`src/main/watcher.js`) so background artwork restoration never writes into `LocalState\ThirdPartyLibraries` while `XboxPcApp.exe` is running, automatically restoring once the Xbox PC App closes (and cancelling cleanly on `stop()` or when `autoRestore` is disabled).
+  - Routed `--restore-silent` CLI / scheduled task execution in `src/main/index.js` through `watcher.executeSilentRestore('cli_restore')` so headless restores also abort cleanly when `XboxPcApp.exe` is active.
+  - Added `<Delay>PT30S</Delay>` inside the `EventID=854` `<EventTrigger>` in `TaskSchedulerManager.generateTaskXml()` (`src/main/scheduler.js`) alongside the `<Delay>PT45S</Delay>` logon delay so AppX deployments finish settling before Update Shield runs.
+
 ### [v1.10.5] - 2026-12-02
 - **Live Xbox App Artwork Refresh Improvements:**
   - Enabled safe live thumbnail cache busting in `clearImageCache()` when `XboxPcApp.exe` is running by unlinking only loose non-database image files while strictly keeping `ImageCache.db*`, `AsyncCache.db`, and WebView2 `Code Cache` untouched.

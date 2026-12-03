@@ -18,8 +18,52 @@ class BackgroundWatcher {
     this.customLibraryDir = path.join(this.targetDir, 'CustomLibraryManagement');
     this.watcher = null;
     this.debounceTimer = null;
+    this.deferTimer = null;
+    this.pendingRestoreReason = null;
     this.isRestoring = false;
     this.onRestoreCallback = null;
+  }
+
+  isXboxAppRunning() {
+    try {
+      const { spawnSync } = require('child_process');
+      const res = spawnSync('tasklist', ['/FI', 'IMAGENAME eq XboxPcApp.exe', '/NH'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000
+      });
+      return !!(res.stdout && res.stdout.toLowerCase().includes('xboxpcapp.exe'));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  scheduleDeferredRestore(reason = 'deferred_restore') {
+    this.pendingRestoreReason = reason;
+    if (this.deferTimer) {
+      return;
+    }
+
+    this.deferTimer = setInterval(() => {
+      if (!config.get('autoRestore')) {
+        clearInterval(this.deferTimer);
+        this.deferTimer = null;
+        this.pendingRestoreReason = null;
+        console.log('[Watcher] Auto-restore disabled — cancelled deferred artwork restore.');
+        return;
+      }
+
+      if (this.isXboxAppRunning()) {
+        return;
+      }
+
+      clearInterval(this.deferTimer);
+      this.deferTimer = null;
+      const nextReason = this.pendingRestoreReason || 'deferred_restore';
+      this.pendingRestoreReason = null;
+      console.log(`[Watcher] Xbox PC App closed — executing deferred artwork restore (${nextReason}).`);
+      this.executeSilentRestore(nextReason);
+    }, 15000);
   }
 
   setRestoreCallback(cb) {
@@ -65,6 +109,11 @@ class BackgroundWatcher {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    if (this.deferTimer) {
+      clearInterval(this.deferTimer);
+      this.deferTimer = null;
+    }
+    this.pendingRestoreReason = null;
   }
 
   handleFileChange(eventType, filename) {
@@ -95,14 +144,28 @@ class BackgroundWatcher {
   }
 
   async executeSilentRestore(reason = 'unknown') {
-    if (this.isRestoring) return;
+    if (this.isRestoring) {
+      return { skipped: true, total: 0, restored: 0 };
+    }
+
+    if (this.isXboxAppRunning()) {
+      console.log(`[Watcher] Xbox PC App is currently active — deferring artwork restore (${reason}) until XboxPcApp.exe closes.`);
+      this.scheduleDeferredRestore(reason);
+      return { deferred: true, total: 0, restored: 0 };
+    }
+
+    if (this.deferTimer) {
+      clearInterval(this.deferTimer);
+      this.deferTimer = null;
+    }
+    this.pendingRestoreReason = null;
     this.isRestoring = true;
 
     try {
       // 1. Verify if ANY vault covers are actually missing on disk
       const entries = vault.getAllVaultEntries();
       if (!entries || entries.length === 0) {
-        return;
+        return { total: 0, restored: 0 };
       }
 
       let missingCount = 0;
@@ -127,7 +190,7 @@ class BackgroundWatcher {
       if (missingCount === 0) {
         // No covers are missing; do NOT rewrite and do NOT spam toasts
         console.log(`[Watcher] Verification complete: All ${entries.length} covers intact. No restore needed.`);
-        return;
+        return { total: entries.length, restored: 0 };
       }
 
       console.log(`[Watcher] Detected ${missingCount} missing covers. Shielding and restoring from Vault...`);
@@ -136,8 +199,10 @@ class BackgroundWatcher {
       if (result.restored > 0 && this.onRestoreCallback) {
         this.onRestoreCallback({ reason, result, timestamp: new Date().toISOString() });
       }
+      return result;
     } catch (err) {
       console.error('[Watcher] Error during auto-restore:', err.message);
+      return { total: 0, restored: 0, error: err.message };
     } finally {
       this.isRestoring = false;
     }

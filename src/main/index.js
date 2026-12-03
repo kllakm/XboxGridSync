@@ -20,8 +20,13 @@ if (isSilentRestore) {
     console.log('[CLI] Running in silent auto-restore mode...');
     try {
       vault.init();
-      const result = await injector.restoreAllFromVault({ onlyMissing: true });
-      console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} covers restored.`);
+      const result = await watcher.executeSilentRestore('cli_restore');
+      if (result && result.deferred) {
+        watcher.stop();
+        console.log('[CLI] Xbox PC App is active — skipped silent restore to avoid colliding with live Gaming Services session.');
+      } else {
+        console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} covers restored.`);
+      }
     } catch (err) {
       console.error('[CLI] Error during silent restore:', err.message);
     }
