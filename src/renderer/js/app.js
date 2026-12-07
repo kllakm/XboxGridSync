@@ -619,6 +619,13 @@ function initEventListeners() {
     });
   }
 
+  const btnUpdateCloseX = document.getElementById('btnUpdateCloseX');
+  if (btnUpdateCloseX) {
+    btnUpdateCloseX.addEventListener('click', () => {
+      window.hideUpdateBanner();
+    });
+  }
+
   // Add Game (optional)
   const addGameBtn = document.getElementById('btnAddGame');
   if (addGameBtn) {

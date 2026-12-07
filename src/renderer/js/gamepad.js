@@ -377,6 +377,11 @@ class ControllerNavigationManager {
       ].join(',');
       const settingsElements = Array.from(settingsView.querySelectorAll(settingsSelector)).filter(el => this.isElementVisible(el));
       focusables.push(...settingsElements);
+      const updateBanner = document.getElementById('updateBanner');
+      if (this.isElementVisible(updateBanner)) {
+        const updateBtns = Array.from(updateBanner.querySelectorAll('#btnUpdateDownload, #btnUpdateDismiss, #btnUpdateCloseX')).filter(el => this.isElementVisible(el));
+        focusables.push(...updateBtns);
+      }
       return focusables;
     }
 
@@ -418,6 +423,12 @@ class ControllerNavigationManager {
       // Game cards only (EXCLUDE inner overlay buttons so left/right navigation stays cleanly on game cards)
       const cards = Array.from(libraryView.querySelectorAll('.game-card')).filter(el => this.isElementVisible(el));
       focusables.push(...cards);
+
+      const updateBanner = document.getElementById('updateBanner');
+      if (this.isElementVisible(updateBanner)) {
+        const updateBtns = Array.from(updateBanner.querySelectorAll('#btnUpdateDownload, #btnUpdateDismiss, #btnUpdateCloseX')).filter(el => this.isElementVisible(el));
+        focusables.push(...updateBtns);
+      }
       return focusables;
     }
 

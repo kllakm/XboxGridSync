@@ -213,6 +213,11 @@ npm run pack
 
 ## Changelog
 
+### [v1.10.7] - 2026-12-08
+- **Floating Bottom-Right Update Notification Card (FSE & Desktop):**
+  - Replaced the top horizontal `#updateBanner` bar (which was obscured behind `.titlebar` in Exclusive Fullscreen mode) with a persistent bottom-right floating notification card matching the Xbox Settings/Toast design (`#1e2023` surface, subtle border, `10px` radius, `z-index: 2500`, and controller HUD clearance).
+  - Added top-right dismiss button (`#btnUpdateCloseX`) alongside `Download Update` and `Dismiss / Later`, and included visible update banner actions in `ControllerNavigationManager.getFocusableElements()` for full FSE gamepad navigation.
+
 ### [v1.10.6] - 2026-12-03
 - **Update Shield Concurrency & Gaming Services Protection Fix:**
   - Added `isXboxAppRunning()` (`tasklist` with `windowsHide: true` and `3000ms` timeout) and `scheduleDeferredRestore(reason)` (`15s` polling queue) to `BackgroundWatcher` (`src/main/watcher.js`) so background artwork restoration never writes into `LocalState\ThirdPartyLibraries` while `XboxPcApp.exe` is running, automatically restoring once the Xbox PC App closes (and cancelling cleanly on `stop()` or when `autoRestore` is disabled).

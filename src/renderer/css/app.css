@@ -5632,3 +5632,122 @@ body.controller-mode .switch:focus {
   opacity: 0.6;
   cursor: wait;
 }
+
+
+/* ==========================================================================
+   v1.10.7: Floating Bottom-Right Update Notification Card (FSE & Desktop Safe)
+   ========================================================================== */
+.update-banner {
+  position: fixed !important;
+  right: 24px !important;
+  bottom: 24px !important;
+  top: auto !important;
+  left: auto !important;
+  z-index: 2500 !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 14px !important;
+  min-width: 340px !important;
+  max-width: 420px !important;
+  width: calc(100vw - 48px);
+  padding: 18px 18px 18px 20px !important;
+  background: #1e2023 !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.64), 0 4px 12px rgba(0, 0, 0, 0.36) !important;
+  animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  pointer-events: auto !important;
+}
+
+body.controller-mode .update-banner {
+  bottom: 94px !important;
+  right: 28px !important;
+}
+
+.update-banner-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.update-banner-left {
+  align-items: flex-start !important;
+  gap: 14px !important;
+  flex: 1;
+  min-width: 0;
+}
+
+.update-icon-pulse {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 8px !important;
+  background: rgba(16, 124, 16, 0.24) !important;
+  color: #4ade80 !important;
+  border: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  margin-top: 1px;
+}
+
+.update-banner-info {
+  gap: 4px !important;
+  min-width: 0;
+  flex: 1;
+}
+
+.update-banner-title {
+  font-family: var(--font-family) !important;
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  flex-wrap: wrap;
+  gap: 6px !important;
+}
+
+.update-version-tag {
+  color: #4ade80 !important;
+  font-family: var(--font-family) !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+}
+
+.update-type-pill {
+  background: rgba(16, 124, 16, 0.24) !important;
+  color: #4ade80 !important;
+  border: none !important;
+  border-radius: 4px !important;
+  padding: 2px 7px !important;
+  font-size: 10.5px !important;
+}
+
+.update-banner-desc {
+  font-family: var(--font-family) !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  color: rgba(255, 255, 255, 0.64) !important;
+  line-height: 1.45 !important;
+  max-width: none !important;
+  white-space: normal !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px !important;
+  padding-left: 48px;
+}
+
+.update-banner-actions .btn {
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 0 14px !important;
+  font-size: 13px !important;
+  border-radius: 8px !important;
+}
