@@ -213,6 +213,34 @@ npm run pack
 
 ## Changelog
 
+### [v1.12.0] - 2026-12-22
+- **Automatic Artwork Sync for Newly Installed Games:**
+  - Added an **Auto-Sync Newly Installed Games** toggle in **Settings → Update Shield** (enabled by default) that watches third-party Xbox App manifests (`steam`, `epic`, `gog`, `ea`, `ubi`, `bnet`) with ultra-lightweight `statSync` checks (<0.1ms when unchanged) and zero directory locks.
+  - When a new game is detected, its best 1:1 square cover is immediately saved to the Artwork Vault (safe even while Xbox PC App is running) and automatically injected as soon as Xbox PC App is closed.
+  - Added a 30-minute headless repetition trigger (`PT30M`) inside the Windows Task Scheduler logon trigger so users without the tray app running also get automatic new-game artwork sync.
+  - Respects manual reverts: clicking **Restore Original** records the game in `skippedAutoSyncIds` so background auto-sync won't overwrite it unless manually re-synced.
+- **Automatic Startup & Periodic GitHub Update Alerts:**
+  - Moved the startup update check into the renderer immediately after `onUpdateAvailable` listeners are registered (eliminating the startup timing race), added a 4-hour periodic background check for long-running tray sessions, shortened non-forced cache TTL from 4 hours to 10 minutes, and added in-flight request deduplication in `src/main/updater.js`.
+  - Tracked dismissed update versions for the session so manual checks in Settings always reopen the notification card.
+- **Controller-Aware Toast Positioning:**
+  - Added dynamic toast offset positioning (`updateToastPosition()`) so notifications always float cleanly **above** the controller floating toolbar (`#controllerHudOverlay`) when active and above the floating update card when visible.
+- **Reorganized & Widescreen Vault & Diagnostics Settings:**
+  - Split **Settings → Vault & Diagnostics** into four logical cards with clear subheadings: **Artwork Vault**, **Xbox PC App**, **Diagnostics & Help**, and **Reset & Recovery**.
+  - Fixed button baseline misalignment inside **Diagnostics & Help** (and all `.tools-grid` rows) so buttons always align horizontally regardless of description height.
+  - Expanded Settings width on larger/high-resolution monitors (`max-width: 1240px`, `1440px` at 1600px+) with 3-column Vault/Reset grids and side-by-side **Xbox PC App** + **Diagnostics & Help** cards.
+- **Full-Window Click-Through Onboarding Tutorial:**
+  - Replaced the Quick Start dialog with a clean, fully opaque 4-slide full-window onboarding walkthrough styled to match the app's native Xbox Fluent look, with crisp line icons, progress dots, **Back / Next / Skip / Get Started** controls, arrow/Escape keyboard shortcuts, visible controller focus rings (auto-highlighting **Next** when a gamepad is connected so D-pad moves cleanly to **Back** / **Skip** and `A` selects), and the controller toolbar hidden while onboarding is open.
+- **Pane-Isolated Settings & Desktop/FSE Library Navigation:**
+  - Fixed an initial-launch visibility bug where `#libraryView`'s empty inline `style.display` bypassed sidebar isolation — `UP`/`DOWN` inside `#xboxNavRail` now always stay strictly in the sidebar (`Library` → `Sync All Artwork` → `Rescan Libraries` → `Settings`).
+  - Fixed Fullscreen Mode (FSE) top navigation so pressing `DOWN` from the top bar (`#fseNavLibrary`, etc.) lands logically on the active library tab (**My games**) instead of jumping right to **Protected**, and pressing `UP` from the **My games** tab row always returns to **Library** (`#fseNavLibrary`) instead of the Shield icon.
+  - Isolated controller `UP`/`DOWN` navigation inside `.settings-main` vs `.settings-sidebar` across all Settings pages so moving down/up through controls never jumps back into the left category menu (use `LEFT` at a row's left edge to return to the active category, and `RIGHT` from the sidebar to enter the active page).
+  - Reset Settings scroll position when switching categories and added `tabindex="-1"` on hidden switch checkbox inputs to prevent double keyboard `Tab` stops.
+- **Smooth Onboarding & View Transitions:**
+  - Upgraded the full-window onboarding walkthrough with smooth GPU-accelerated directional horizontal slide transitions (`data-pos="prev" | "active" | "next"`) and crisp backdrop fade-in/out.
+  - Added subtle Fluent enter/exit transitions when opening or closing **Settings**, switching Settings categories, and opening or closing the **Artwork Studio**.
+- **Streamlined Controller Floating Toolbar & Bindings:**
+  - Removed the main-page **Category** (`LB`/`RB`), **Settings** (`Start`), and **Guide** (`View`) controller shortcuts and unbound those buttons on the controller.
+
 ### [v1.11.0] - 2026-12-22
 - **Re-Added App Shortcut Artwork Fix:**
   - Dedicated `xgs-custom-<id>.png` covers are now written into `LocalState\CustomLibraryManagement\images\` and registered safely in `CustomLibraryManagement.manifest` (for both custom Apps and custom Games) when an entry has an empty or default `imagePath`, fixing tiles stuck on the default missing-artwork icon.

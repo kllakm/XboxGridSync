@@ -79,6 +79,11 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('watcher:autoRestore', handler);
     return () => ipcRenderer.removeListener('watcher:autoRestore', handler);
   },
+  onNewGamesSynced: (callback) => {
+    const handler = (event, data) => callback(data);
+    ipcRenderer.on('watcher:newGamesSynced', handler);
+    return () => ipcRenderer.removeListener('watcher:newGamesSynced', handler);
+  },
   onConfigChanged: (callback) => {
     const handler = (event, data) => callback(data);
     ipcRenderer.on('config:changed', handler);

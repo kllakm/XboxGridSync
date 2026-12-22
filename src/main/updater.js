@@ -7,7 +7,8 @@ class AppUpdater {
   constructor() {
     this.repoOwner = 'kllakm';
     this.repoName = 'XboxGridSync';
-    this.rateLimitHours = 4;
+    this.cacheTtlMs = 10 * 60 * 1000; // 10-minute cache for non-forced checks
+    this._inFlightPromise = null;
   }
 
   // Compare semantic version strings (e.g. "1.9.0" vs "1.8.13")
@@ -108,8 +109,8 @@ class AppUpdater {
     const lastCheck = config.get('lastUpdateCheckTime') || 0;
     const cachedResult = config.get('cachedUpdateResult');
 
-    // Respect rate limits: check cache if not forced and within 4-hour window
-    if (!force && cachedResult && (now - lastCheck < this.rateLimitHours * 60 * 60 * 1000)) {
+    // Short cache window for non-forced checks so users are alerted promptly
+    if (!force && cachedResult && (now - lastCheck < this.cacheTtlMs)) {
       console.log('[Updater] Returning cached update check result.');
       const isNewer = this.compareSemVer(cachedResult.latestVersion, currentVersion) > 0;
       return {
@@ -120,68 +121,82 @@ class AppUpdater {
       };
     }
 
-    try {
-      console.log('[Updater] Querying GitHub API for latest release...');
-      const releaseData = await this.fetchLatestRelease();
-      const tagName = releaseData.tag_name || '';
-      const remoteVersion = tagName.replace(/^v/i, '').trim();
-      const isNewer = this.compareSemVer(remoteVersion, currentVersion) > 0;
-      const isPortable = this.isPortableMode();
-
-      // Find appropriate asset (portable exe or setup installer)
-      let targetAsset = null;
-      if (Array.isArray(releaseData.assets)) {
-        if (isPortable) {
-          targetAsset = releaseData.assets.find(a => a.name.toLowerCase().includes('portable'));
-        } else {
-          targetAsset = releaseData.assets.find(a => a.name.toLowerCase().includes('setup'));
-        }
-        // Fallback to any executable asset if specific variant not matched
-        if (!targetAsset) {
-          targetAsset = releaseData.assets.find(a => a.name.toLowerCase().endsWith('.exe'));
-        }
-      }
-
-      const downloadUrl = targetAsset ? targetAsset.browser_download_url : (releaseData.html_url || `https://github.com/${this.repoOwner}/${this.repoName}/releases/latest`);
-
-      const result = {
-        updateAvailable: isNewer,
-        currentVersion,
-        latestVersion: remoteVersion,
-        releaseTag: tagName,
-        releaseName: releaseData.name || tagName,
-        releaseNotes: releaseData.body || '',
-        releaseUrl: releaseData.html_url || `https://github.com/${this.repoOwner}/${this.repoName}/releases/latest`,
-        downloadUrl,
-        isPortable,
-        checkedAt: now,
-        cached: false
-      };
-
-      // Save to config cache
-      config.set({
-        lastUpdateCheckTime: now,
-        cachedUpdateResult: result
-      });
-
-      return result;
-    } catch (err) {
-      console.warn('[Updater] Check failed:', err.message);
-      // Fallback to cached result if network failed
-      if (cachedResult) {
-        return {
-          ...cachedResult,
-          cached: true,
-          error: err.message
-        };
-      }
-      return {
-        updateAvailable: false,
-        currentVersion,
-        error: err.message,
-        checkedAt: now
-      };
+    // Deduplicate concurrent requests so startup/background checks share one GitHub API call
+    if (this._inFlightPromise) {
+      return this._inFlightPromise;
     }
+
+    this._inFlightPromise = (async () => {
+      try {
+        console.log('[Updater] Querying GitHub API for latest release...');
+        const releaseData = await this.fetchLatestRelease();
+        const tagName = releaseData.tag_name || '';
+        const remoteVersion = tagName.replace(/^v/i, '').trim();
+        const isNewer = this.compareSemVer(remoteVersion, currentVersion) > 0;
+        const isPortable = this.isPortableMode();
+
+        // Find appropriate asset (portable exe or setup installer)
+        let targetAsset = null;
+        if (Array.isArray(releaseData.assets)) {
+          if (isPortable) {
+            targetAsset = releaseData.assets.find(a => a.name.toLowerCase().includes('portable'));
+          } else {
+            targetAsset = releaseData.assets.find(a => a.name.toLowerCase().includes('setup'));
+          }
+          // Fallback to any executable asset if specific variant not matched
+          if (!targetAsset) {
+            targetAsset = releaseData.assets.find(a => a.name.toLowerCase().endsWith('.exe'));
+          }
+        }
+
+        const downloadUrl = targetAsset ? targetAsset.browser_download_url : (releaseData.html_url || `https://github.com/${this.repoOwner}/${this.repoName}/releases/latest`);
+
+        const result = {
+          updateAvailable: isNewer,
+          currentVersion,
+          latestVersion: remoteVersion,
+          releaseTag: tagName,
+          releaseName: releaseData.name || tagName,
+          releaseNotes: releaseData.body || '',
+          releaseUrl: releaseData.html_url || `https://github.com/${this.repoOwner}/${this.repoName}/releases/latest`,
+          downloadUrl,
+          isPortable,
+          checkedAt: Date.now(),
+          cached: false
+        };
+
+        // Save to config cache
+        config.set({
+          lastUpdateCheckTime: result.checkedAt,
+          cachedUpdateResult: result
+        });
+
+        return result;
+      } catch (err) {
+        console.warn('[Updater] Check failed:', err.message);
+        // Fallback to cached result if network failed (re-evaluating against currentVersion)
+        if (cachedResult) {
+          const isNewer = this.compareSemVer(cachedResult.latestVersion, currentVersion) > 0;
+          return {
+            ...cachedResult,
+            currentVersion,
+            updateAvailable: isNewer,
+            cached: true,
+            error: err.message
+          };
+        }
+        return {
+          updateAvailable: false,
+          currentVersion,
+          error: err.message,
+          checkedAt: Date.now()
+        };
+      } finally {
+        this._inFlightPromise = null;
+      }
+    })();
+
+    return this._inFlightPromise;
   }
 }
 

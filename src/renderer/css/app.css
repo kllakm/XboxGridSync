@@ -5402,7 +5402,14 @@ body.fse-mode .settings-main {
 }
 
 .settings-layout-container {
-  max-width: 820px !important;
+  max-width: 1240px !important;
+  width: 100%;
+}
+
+@media (min-width: 1600px) {
+  .settings-layout-container {
+    max-width: 1440px !important;
+  }
 }
 
 .settings-section.active {
@@ -5459,21 +5466,71 @@ body.fse-mode .settings-main {
 }
 
 .tools-grid {
-  gap: 8px !important;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px !important;
+  align-items: stretch !important;
 }
 
 .tool-box {
-  padding: 14px 4px 14px 12px !important;
-  gap: 20px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  align-items: stretch !important;
+  height: 100% !important;
+  padding: 14px 12px !important;
+  gap: 14px !important;
   background: transparent !important;
   border: none !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04) !important;
   border-radius: 0 !important;
 }
 
 .tool-box:last-child {
   border-bottom: none !important;
-  padding-bottom: 4px !important;
+  padding-bottom: 14px !important;
+}
+
+.tool-box .tool-text {
+  flex: 1 1 auto !important;
+}
+
+.tool-box .btn {
+  margin-top: auto !important;
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.vault-cards-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (min-width: 1200px) {
+  .settings-section[data-section="vault"] > .settings-card .tools-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  .vault-cards-pair {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(520px, 2fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .vault-card-xbox .tools-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  .vault-card-diagnostics .tools-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .tools-grid {
+    grid-template-columns: 1fr !important;
+  }
 }
 
 /* Universal Xbox Pill Toggle Switch Across Entire App */
@@ -5545,9 +5602,15 @@ body.controller-mode .switch:focus {
    v1.10.4: Xbox Settings Design Language Toast Notifications
    ========================================================================== */
 .toast-container {
-  bottom: 24px;
-  right: 24px;
+  bottom: var(--toast-bottom-offset, 24px);
+  right: var(--toast-right-offset, 24px);
   gap: 12px;
+  transition: bottom 0.2s cubic-bezier(0.16, 1, 0.3, 1), right 0.2s ease;
+}
+
+body.controller-mode .toast-container {
+  bottom: var(--toast-bottom-offset, 96px);
+  right: var(--toast-right-offset, 28px);
 }
 
 .toast {
@@ -5781,4 +5844,411 @@ body.controller-mode .update-banner {
   padding: 0 14px !important;
   font-size: 13px !important;
   border-radius: 8px !important;
+}
+
+
+/* ==========================================================================
+   Full-Window Click-Through Onboarding Walkthrough
+   ========================================================================== */
+body.onboarding-open .controller-hud-overlay {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+#tutorialModal.onboarding-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  z-index: 3000 !important;
+  background-color: #0b0d10 !important;
+  background-image: radial-gradient(ellipse 70% 45% at 50% -10%, rgba(32, 68, 38, 0.36) 0%, rgba(11, 13, 16, 0) 70%) !important;
+  backdrop-filter: none !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+#tutorialModal.onboarding-fullscreen.open {
+  opacity: 1;
+}
+
+.onboarding-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px 48px 40px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background-color: transparent;
+}
+
+.onboarding-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.onboarding-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.onboarding-brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.onboarding-brand-name {
+  font-family: var(--font-family-display);
+  font-size: 15px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  letter-spacing: -0.01em;
+}
+
+.onboarding-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.onboarding-step-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.48);
+  letter-spacing: 0.04em;
+}
+
+.onboarding-skip-btn {
+  padding: 6px 14px !important;
+  border-radius: 7px !important;
+  font-size: 13px !important;
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+.onboarding-skip-btn:hover {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #ffffff !important;
+}
+
+.onboarding-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  padding: 20px 0;
+}
+
+.onboarding-slide {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  max-width: 640px;
+  width: 100%;
+  gap: 14px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(56px);
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease, visibility 0.26s ease;
+  will-change: transform, opacity;
+}
+
+.onboarding-slide[data-pos="prev"] {
+  transform: translateX(-56px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.onboarding-slide[data-pos="next"] {
+  transform: translateX(56px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.onboarding-slide[data-pos="active"],
+.onboarding-slide.active {
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Smooth Fluent Enter/Exit Transitions for Settings, Categories & Artwork Studio */
+@keyframes fluentViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fluentSectionEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.app-view.view-enter {
+  animation: fluentViewEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.app-view.view-leaving {
+  opacity: 0 !important;
+  transform: translateY(6px) scale(0.995) !important;
+  transition: opacity 0.14s ease, transform 0.14s ease !important;
+  pointer-events: none !important;
+}
+
+#settingsView .settings-section.active {
+  animation: fluentSectionEnter 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.onboarding-icon-box {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: #1b1e22;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e6f4ea;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+.onboarding-kicker {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #52c46d;
+}
+
+.onboarding-title {
+  margin: 0;
+  font-family: var(--font-family-display);
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.onboarding-desc {
+  margin: 0;
+  max-width: 540px;
+  font-family: var(--font-family);
+  font-size: 15px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.onboarding-desc strong {
+  color: rgba(255, 255, 255, 0.92);
+  font-weight: 600;
+}
+
+.onboarding-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  max-width: 620px;
+  margin-top: 14px;
+  text-align: left;
+}
+
+.onboarding-compare-card {
+  background: #1b1e22;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboarding-compare-card.recommended {
+  border-color: rgba(16, 124, 16, 0.65);
+  background: #161f18;
+}
+
+.onboarding-card-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #107c10;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.onboarding-card-tag.alt {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.onboarding-compare-card h3 {
+  margin: 2px 0 0;
+  font-family: var(--font-family-display);
+  font-size: 15.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.onboarding-compare-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.onboarding-dont-show {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.74);
+  cursor: pointer;
+}
+
+.onboarding-dont-show input[type="checkbox"] {
+  accent-color: #107c10;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.onboarding-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 16px;
+}
+
+.onboarding-nav > #btnTutorialPrev {
+  justify-self: start;
+}
+
+.onboarding-nav-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+}
+
+.onboarding-nav-btn {
+  min-width: 112px;
+  height: 40px;
+  padding: 0 20px !important;
+  border-radius: 8px !important;
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+#btnTutorialNext,
+#btnGetStartedTutorial {
+  background: #107c10 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #ffffff !important;
+  box-shadow: none;
+}
+
+#btnTutorialNext:hover,
+#btnGetStartedTutorial:hover {
+  background: #149314 !important;
+}
+
+body.controller-mode #tutorialModal .controller-focused,
+body.controller-mode #tutorialModal button.controller-focused,
+body.controller-mode #tutorialModal input.controller-focused {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25), 0 0 18px rgba(255, 255, 255, 0.35) !important;
+  transform: translateY(-1px) scale(1.02);
+}
+
+.onboarding-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.onboarding-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease;
+}
+
+.onboarding-dot:hover {
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.onboarding-dot.active {
+  width: 20px;
+  background: #ffffff;
+}
+
+@media (max-height: 700px), (max-width: 900px) {
+  .onboarding-shell {
+    padding: 24px 32px 28px;
+  }
+  .onboarding-slide {
+    gap: 12px;
+  }
+  .onboarding-desc {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 720px) {
+  .onboarding-compare-grid {
+    grid-template-columns: 1fr;
+  }
 }

@@ -530,18 +530,11 @@ window.ModalManager = {
       }
     }
 
-    // Switch views to full-app override view
+    // Switch views to full-app override view with smooth Fluent transition
     const libView = document.getElementById('libraryView');
     const setView = document.getElementById('settingsView');
     const ovView = document.getElementById('overrideView');
-
-    if (libView) libView.style.display = 'none';
-    if (setView) setView.style.display = 'none';
-    document.body.classList.add('in-subview');
-    if (ovView) {
-      ovView.style.display = 'flex';
-      window.scrollTo(0, 0);
-    }
+    this._transitionViews([libView, setView], ovView, { addSubview: true, afterShow: () => window.scrollTo(0, 0) });
 
     // Load initial cover into studio (from vault cover, local cache thumbnail, or steam cdn)
     const initialUrl = game.coverUrl || game.currentThumbnail || (game.appId ? `https://cdn.akamai.steamstatic.com/steam/apps/${game.appId}/library_600x900_2x.jpg` : null);
@@ -563,13 +556,53 @@ window.ModalManager = {
     this.openOverridePage(game, callback);
   },
 
+  _viewTransitionToken: 0,
+
+  _transitionViews(hideList, showEl, { addSubview = null, afterShow = null } = {}) {
+    const token = ++this._viewTransitionToken;
+    const toHide = (Array.isArray(hideList) ? hideList : [hideList]).filter(Boolean);
+    const visibleToHide = toHide.filter((el) => el.style.display !== 'none' && getComputedStyle(el).display !== 'none');
+
+    const performSwap = () => {
+      if (token !== this._viewTransitionToken) return;
+      toHide.forEach((el) => {
+        el.classList.remove('view-leaving', 'view-enter');
+        el.style.display = 'none';
+      });
+      if (addSubview === true) document.body.classList.add('in-subview');
+      else if (addSubview === false) document.body.classList.remove('in-subview');
+
+      if (showEl) {
+        showEl.classList.remove('view-leaving', 'view-enter');
+        showEl.style.display = 'flex';
+        // Force reflow so enter animation plays cleanly every time
+        void showEl.offsetHeight;
+        showEl.classList.add('view-enter');
+      }
+      if (typeof afterShow === 'function') afterShow();
+    };
+
+    if (visibleToHide.length === 0) {
+      performSwap();
+      return;
+    }
+
+    visibleToHide.forEach((el) => {
+      el.classList.remove('view-enter');
+      el.classList.add('view-leaving');
+    });
+    setTimeout(performSwap, 140);
+  },
+
   closeOverridePage() {
     const libView = document.getElementById('libraryView');
     const ovView = document.getElementById('overrideView');
-    if (ovView) ovView.style.display = 'none';
-    if (libView) libView.style.display = 'flex';
-    document.body.classList.remove('in-subview');
-    this.currentOverrideGame = null;
+    this._transitionViews([ovView], libView, {
+      addSubview: false,
+      afterShow: () => {
+        this.currentOverrideGame = null;
+      }
+    });
   },
 
   // Set default pan: for vertical posters (height > width), shift up slightly to frame title & keyart
@@ -787,6 +820,7 @@ window.ModalManager = {
     const autoRestoreCheck = document.getElementById('settingAutoRestore');
     const schedulerCheck = document.getElementById('settingTaskScheduler');
     const watcherCheck = document.getElementById('settingLiveWatcher');
+    const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
     const fseDefaultCheck = document.getElementById('settingFseDefault');
     const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
@@ -800,6 +834,7 @@ window.ModalManager = {
         autoRestore: autoRestoreCheck ? autoRestoreCheck.checked : true,
         taskSchedulerEnabled: schedulerCheck ? schedulerCheck.checked : true,
         watchEnabled: watcherCheck ? watcherCheck.checked : true,
+        autoSyncNewGames: autoSyncNewCheck ? autoSyncNewCheck.checked : true,
         closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
         fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
         autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : false
@@ -980,7 +1015,7 @@ window.ModalManager = {
               updateCheckStatus.innerHTML = `<span style="color: #00FF87; font-weight: 600;">Update v${info.latestVersion} available!</span>`;
             }
             if (window.showUpdateBanner) {
-              window.showUpdateBanner(info);
+              window.showUpdateBanner(info, { manual: true });
             }
             window.showToast('Update Available', `Xbox Grid Sync v${info.latestVersion} is available.`, 'success');
           } else if (info.error) {
@@ -1061,12 +1096,18 @@ window.ModalManager = {
     }
   },
 
-  // 4. Quick Start Tutorial Modal Engine
+  // 4. Full-Window Click-Through Onboarding Tutorial Engine
+  tutorialSlideIndex: 0,
+  tutorialSlideCount: 4,
+
   setupTutorialModal() {
     const modal = document.getElementById('tutorialModal');
     const closeBtn = document.getElementById('btnCloseTutorialModal');
+    const prevBtn = document.getElementById('btnTutorialPrev');
+    const nextBtn = document.getElementById('btnTutorialNext');
     const getStartedBtn = document.getElementById('btnGetStartedTutorial');
     const dontShowCheck = document.getElementById('chkDontShowTutorialAgain');
+    const dots = modal ? Array.from(modal.querySelectorAll('.onboarding-dot')) : [];
 
     const handleDismiss = async () => {
       this.closeTutorialModal();
@@ -1080,32 +1121,125 @@ window.ModalManager = {
     if (closeBtn) closeBtn.addEventListener('click', handleDismiss);
     if (getStartedBtn) getStartedBtn.addEventListener('click', handleDismiss);
 
-    if (modal) {
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) {
-          handleDismiss();
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        this.stepTutorialSlide(-1);
+        if (window.ControllerNav && window.ControllerNav.isControllerMode && this.tutorialSlideIndex === 0 && nextBtn && nextBtn.style.display !== 'none') {
+          window.ControllerNav.setFocus(nextBtn, { suppressTooltip: true });
         }
       });
     }
+
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        this.stepTutorialSlide(1);
+        if (window.ControllerNav && window.ControllerNav.isControllerMode) {
+          const focusTarget = this.tutorialSlideIndex === this.tutorialSlideCount - 1 ? getStartedBtn : nextBtn;
+          if (focusTarget && focusTarget.style.display !== 'none') {
+            window.ControllerNav.setFocus(focusTarget, { suppressTooltip: true });
+          }
+        }
+      });
+    }
+
+    dots.forEach((dot) => {
+      dot.addEventListener('click', () => {
+        const idx = parseInt(dot.dataset.dot, 10);
+        if (!Number.isNaN(idx)) {
+          this.goToTutorialSlide(idx);
+        }
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!modal || !modal.classList.contains('open')) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (this.tutorialSlideIndex < this.tutorialSlideCount - 1) {
+          this.stepTutorialSlide(1);
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (this.tutorialSlideIndex > 0) {
+          this.stepTutorialSlide(-1);
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleDismiss();
+      }
+    });
+  },
+
+  goToTutorialSlide(index) {
+    const modal = document.getElementById('tutorialModal');
+    if (!modal) return;
+    const clamped = Math.max(0, Math.min(this.tutorialSlideCount - 1, index));
+    this.tutorialSlideIndex = clamped;
+
+    const slides = modal.querySelectorAll('.onboarding-slide');
+    slides.forEach((slide, i) => {
+      const pos = i < clamped ? 'prev' : (i === clamped ? 'active' : 'next');
+      slide.dataset.pos = pos;
+      slide.classList.toggle('active', i === clamped);
+      slide.setAttribute('aria-hidden', i === clamped ? 'false' : 'true');
+    });
+
+    const dots = modal.querySelectorAll('.onboarding-dot');
+    dots.forEach((dot, i) => {
+      dot.classList.toggle('active', i === clamped);
+      dot.setAttribute('aria-selected', i === clamped ? 'true' : 'false');
+    });
+
+    const label = document.getElementById('onboardingStepLabel');
+    if (label) {
+      label.textContent = `${clamped + 1} / ${this.tutorialSlideCount}`;
+    }
+
+    const prevBtn = document.getElementById('btnTutorialPrev');
+    if (prevBtn) {
+      prevBtn.disabled = clamped === 0;
+      prevBtn.style.visibility = clamped === 0 ? 'hidden' : 'visible';
+    }
+
+    const nextBtn = document.getElementById('btnTutorialNext');
+    const finishBtn = document.getElementById('btnGetStartedTutorial');
+    const isLast = clamped === this.tutorialSlideCount - 1;
+    if (nextBtn) nextBtn.style.display = isLast ? 'none' : 'inline-flex';
+    if (finishBtn) finishBtn.style.display = isLast ? 'inline-flex' : 'none';
+  },
+
+  stepTutorialSlide(delta) {
+    this.goToTutorialSlide(this.tutorialSlideIndex + delta);
   },
 
   openTutorialModal() {
     const modal = document.getElementById('tutorialModal');
     if (modal) {
+      document.body.classList.add('onboarding-open');
+      this.goToTutorialSlide(0);
       modal.style.display = 'flex';
-      // Force layout reflow before adding .open for fluent acrylic fade-in
+      // Force layout reflow before adding .open for smooth fade-in
       modal.offsetHeight;
       modal.classList.add('open');
-      const sheet = modal.querySelector('.modal-sheet');
-      if (sheet) {
-        sheet.style.transform = '';
-        sheet.style.opacity = '';
-        sheet.style.transition = '';
-      }
       if (window.ControllerNav) {
         setTimeout(() => {
-          if (window.ControllerNav && window.ControllerNav.focusDefaultElement) {
+          let hasGamepad = false;
+          try {
+            if (navigator.getGamepads) {
+              hasGamepad = Array.from(navigator.getGamepads()).some(g => g && g.connected);
+            }
+          } catch (e) {}
+          if (hasGamepad && !window.ControllerNav.isControllerMode && window.ControllerNav.enterControllerMode) {
+            window.ControllerNav.enterControllerMode();
+          }
+          const nextBtn = document.getElementById('btnTutorialNext');
+          if (window.ControllerNav.isControllerMode && nextBtn && nextBtn.style.display !== 'none') {
+            window.ControllerNav.setFocus(nextBtn, { suppressTooltip: true });
+          } else if (window.ControllerNav.focusDefaultElement) {
             window.ControllerNav.focusDefaultElement();
+          }
+          if (window.ControllerNav.updateHudHints) {
+            window.ControllerNav.updateHudHints();
           }
         }, 60);
       }
@@ -1115,6 +1249,7 @@ window.ModalManager = {
   closeTutorialModal() {
     const modal = document.getElementById('tutorialModal');
     if (modal) {
+      document.body.classList.remove('onboarding-open');
       modal.classList.remove('open');
       setTimeout(() => {
         if (!modal.classList.contains('open')) {
@@ -1125,6 +1260,9 @@ window.ModalManager = {
         setTimeout(() => {
           if (window.ControllerNav && window.ControllerNav.focusDefaultElement) {
             window.ControllerNav.focusDefaultElement();
+          }
+          if (window.ControllerNav && window.ControllerNav.updateHudHints) {
+            window.ControllerNav.updateHudHints();
           }
         }, 60);
       }
@@ -1138,11 +1276,13 @@ window.ModalManager = {
     const autoRestoreCheck = document.getElementById('settingAutoRestore');
     const schedulerCheck = document.getElementById('settingTaskScheduler');
     const watcherCheck = document.getElementById('settingLiveWatcher');
+    const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
 
     if (autoRestoreCheck) autoRestoreCheck.checked = !!config.autoRestore;
     if (schedulerCheck) schedulerCheck.checked = scheduler.registered;
     if (watcherCheck) watcherCheck.checked = !!config.watchEnabled;
+    if (autoSyncNewCheck) autoSyncNewCheck.checked = config.autoSyncNewGames !== false;
     if (closeToTrayCheck) closeToTrayCheck.checked = !!config.closeToTray;
 
     const fseDefaultCheck = document.getElementById('settingFseDefault');
@@ -1172,12 +1312,17 @@ window.ModalManager = {
 
     await this.refreshSchedulerBadge();
 
-    // Switch to Settings full-app view
+    // Switch to Settings full-app view with smooth Fluent transition
     const libView = document.getElementById('libraryView');
     const setView = document.getElementById('settingsView');
-    if (libView) libView.style.display = 'none';
-    if (setView) setView.style.display = 'flex';
-    document.body.classList.add('in-subview');
+    this._transitionViews([libView], setView, {
+      addSubview: true,
+      afterShow: () => {
+        if (window.ControllerNav && window.ControllerNav.isControllerMode && window.ControllerNav.focusDefaultElement) {
+          window.ControllerNav.focusDefaultElement();
+        }
+      }
+    });
   },
 
   async refreshSchedulerBadge() {
@@ -1197,9 +1342,7 @@ window.ModalManager = {
   closeSettingsPage() {
     const libView = document.getElementById('libraryView');
     const setView = document.getElementById('settingsView');
-    if (setView) setView.style.display = 'none';
-    if (libView) libView.style.display = 'flex';
-    document.body.classList.remove('in-subview');
+    this._transitionViews([setView], libView, { addSubview: false });
   },
 
   // Aliases for backward compatibility

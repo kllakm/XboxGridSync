@@ -142,6 +142,7 @@ if (!gotTheLock) {
 }
 
 let mainWindow = null;
+let updateCheckInterval = null;
 
 function createWindow() {
   // Handheld & Exclusive Fullscreen Experience (FSE) Initialization
@@ -209,10 +210,15 @@ function createWindow() {
     }
   });
 
-  // Setup background watcher restore callback
+  // Setup background watcher restore & new-game auto-sync callbacks
   watcher.setRestoreCallback((info) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('watcher:autoRestore', info);
+    }
+  });
+  watcher.setNewGamesCallback((info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('watcher:newGamesSynced', info);
     }
   });
 
@@ -240,17 +246,19 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
   createWindow();
 
-  // Asynchronous background update check on startup without blocking UI
-  setTimeout(async () => {
+  // Periodic background update check every 4 hours for long-running tray sessions
+  // (Initial startup check is driven reliably by the renderer after listeners are attached.)
+  if (updateCheckInterval) clearInterval(updateCheckInterval);
+  updateCheckInterval = setInterval(async () => {
     try {
-      const updateInfo = await updater.checkUpdate({ force: false });
+      const updateInfo = await updater.checkUpdate({ force: true });
       if (updateInfo && updateInfo.updateAvailable && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('app:updateAvailable', updateInfo);
       }
     } catch (e) {
-      console.warn('[Index] Startup update check warning:', e.message);
+      console.warn('[Index] Periodic update check warning:', e.message);
     }
-  }, 3500);
+  }, 4 * 60 * 60 * 1000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -263,6 +271,10 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   app.isQuitting = true;
+  if (updateCheckInterval) {
+    clearInterval(updateCheckInterval);
+    updateCheckInterval = null;
+  }
   watcher.stop();
   tray.destroy();
 });
@@ -328,6 +340,11 @@ ipcMain.handle('scanner:getCachedLibrary', () => {
 // 2. Artwork Resolution & Injection
 ipcMain.handle('art:resolve', async (event, game, options = {}) => {
   try {
+    // Manual sync clears any previous "Restore Original" skip flag
+    if (typeof config.removeSkippedAutoSyncId === 'function') {
+      config.removeSkippedAutoSyncId(game.id);
+      config.removeSkippedAutoSyncId(vault.resolveVaultKey(game));
+    }
     const resolveResult = await artResolver.resolveArtwork(game, options);
     // Inject directly to Xbox App
     const injectResult = injector.injectGame(game);
@@ -440,6 +457,12 @@ ipcMain.handle('art:applyCustomCover', async (event, gameId, dataUrlOrPath, meta
       ...metadata
     };
 
+    // Manual override clears any previous "Restore Original" skip flag
+    if (typeof config.removeSkippedAutoSyncId === 'function') {
+      config.removeSkippedAutoSyncId(gameObj.id);
+      config.removeSkippedAutoSyncId(vault.resolveVaultKey(gameObj));
+    }
+
     vault.saveCover(gameObj, buffer, {
       ...gameObj,
       source: 'manual_override',
@@ -502,7 +525,7 @@ ipcMain.handle('vault:clearAll', async () => {
   const xboxResult = vault.clearXboxAppCache();
   scanner.saveCachedLibrary([]);
   // Restart watcher after clearing
-  if (config.get('watchEnabled')) watcher.start();
+  if (config.get('watchEnabled') || config.get('autoSyncNewGames')) watcher.start();
   return {
     success: true,
     removedCovers: vaultResult.removedCovers,
@@ -513,7 +536,7 @@ ipcMain.handle('vault:clearAll', async () => {
 ipcMain.handle('vault:clearXboxCache', async () => {
   watcher.stop();
   const result = vault.clearXboxAppCache();
-  if (config.get('watchEnabled')) watcher.start();
+  if (config.get('watchEnabled') || config.get('autoSyncNewGames')) watcher.start();
   return {
     success: true,
     removedFiles: result.removedFiles
@@ -540,8 +563,8 @@ ipcMain.handle('config:get', async () => {
 
 ipcMain.handle('config:set', async (event, newSettings) => {
   const updated = config.set(newSettings);
-  if (typeof newSettings.watchEnabled !== 'undefined') {
-    if (newSettings.watchEnabled) watcher.start();
+  if (typeof newSettings.watchEnabled !== 'undefined' || typeof newSettings.autoSyncNewGames !== 'undefined') {
+    if (updated.watchEnabled || updated.autoSyncNewGames) watcher.start();
     else watcher.stop();
   }
   tray.updateContextMenu();

@@ -1367,6 +1367,16 @@ class XboxAppInjector {
       vault.removeCover(game);
     }
 
+    // Record this title so Auto-Sync Newly Installed Games respects the manual revert
+    try {
+      const config = require('./config');
+      if (typeof config.addSkippedAutoSyncId === 'function') {
+        if (game.id) config.addSkippedAutoSyncId(game.id);
+        const vKey = vault.resolveVaultKey(game);
+        if (vKey) config.addSkippedAutoSyncId(vKey);
+      }
+    } catch (e) {}
+
     await this.clearImageCache();
     return { success: true, restoredBackup, manifestUpdatePending };
   }

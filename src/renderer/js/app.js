@@ -13,9 +13,38 @@ const state = {
 window.state = state;
 
 // ============================================================================
-// Toast Notification Utility
+// Toast Positioning & Notification Utility
 // ============================================================================
+window.updateToastPosition = function () {
+  let bottomOffset = 24;
+  let rightOffset = 24;
+
+  if (document.body && document.body.classList.contains('controller-mode')) {
+    const hud = document.getElementById('controllerHudOverlay');
+    const hudHeight = (hud && hud.offsetHeight > 0) ? hud.offsetHeight : 54;
+    // HUD sits at bottom: 26px; right: 28px — place toasts cleanly above it
+    bottomOffset = Math.max(bottomOffset, hudHeight + 26 + 16);
+    rightOffset = 28;
+  }
+
+  const updateBanner = document.getElementById('updateBanner');
+  if (updateBanner && updateBanner.style.display !== 'none') {
+    const rect = updateBanner.getBoundingClientRect();
+    const bannerBottom = rect.height > 0 ? Math.max(0, window.innerHeight - rect.bottom) : bottomOffset;
+    const bannerHeight = rect.height > 0 ? rect.height : (updateBanner.offsetHeight || 120);
+    bottomOffset = Math.max(bottomOffset, Math.ceil(bannerBottom + bannerHeight + 14));
+  }
+
+  document.documentElement.style.setProperty('--toast-bottom-offset', `${bottomOffset}px`);
+  document.documentElement.style.setProperty('--toast-right-offset', `${rightOffset}px`);
+};
+
+window.addEventListener('resize', () => {
+  if (window.updateToastPosition) window.updateToastPosition();
+});
+
 window.showToast = function (title, message, type = 'info', options = {}) {
+  if (window.updateToastPosition) window.updateToastPosition();
   const container = document.getElementById('toastContainer');
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
@@ -575,8 +604,13 @@ async function syncAllGames() {
 }
 
 let currentUpdateInfo = null;
+let dismissedUpdateVersion = null;
 
-window.showUpdateBanner = function (updateInfo) {
+window.showUpdateBanner = function (updateInfo, { manual = false } = {}) {
+  if (!updateInfo || !updateInfo.latestVersion) return;
+  if (!manual && dismissedUpdateVersion && dismissedUpdateVersion === updateInfo.latestVersion) {
+    return;
+  }
   currentUpdateInfo = updateInfo;
   const banner = document.getElementById('updateBanner');
   const versionEl = document.getElementById('updateBannerVersion');
@@ -591,11 +625,17 @@ window.showUpdateBanner = function (updateInfo) {
     notesEl.textContent = cleanBullet ? cleanBullet : `Release ${updateInfo.releaseTag || ''} is available on GitHub.`;
   }
   banner.style.display = 'flex';
+  document.body.classList.add('has-update-banner');
+  requestAnimationFrame(() => {
+    if (window.updateToastPosition) window.updateToastPosition();
+  });
 };
 
 window.hideUpdateBanner = function () {
   const banner = document.getElementById('updateBanner');
   if (banner) banner.style.display = 'none';
+  document.body.classList.remove('has-update-banner');
+  if (window.updateToastPosition) window.updateToastPosition();
 };
 
 // ============================================================================
@@ -627,6 +667,9 @@ function initEventListeners() {
   const btnUpdateDismiss = document.getElementById('btnUpdateDismiss');
   if (btnUpdateDismiss) {
     btnUpdateDismiss.addEventListener('click', () => {
+      if (currentUpdateInfo && currentUpdateInfo.latestVersion) {
+        dismissedUpdateVersion = currentUpdateInfo.latestVersion;
+      }
       window.hideUpdateBanner();
     });
   }
@@ -634,6 +677,9 @@ function initEventListeners() {
   const btnUpdateCloseX = document.getElementById('btnUpdateCloseX');
   if (btnUpdateCloseX) {
     btnUpdateCloseX.addEventListener('click', () => {
+      if (currentUpdateInfo && currentUpdateInfo.latestVersion) {
+        dismissedUpdateVersion = currentUpdateInfo.latestVersion;
+      }
       window.hideUpdateBanner();
     });
   }
@@ -669,6 +715,8 @@ function initEventListeners() {
       });
       const titleEl = document.getElementById('settingsSectionTitle');
       if (titleEl) titleEl.textContent = navBtn.textContent.trim();
+      const scrollContent = document.querySelector('#settingsView .settings-scroll-content');
+      if (scrollContent) scrollContent.scrollTop = 0;
     });
   });
 
@@ -1030,6 +1078,37 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.log('[App] New update available from GitHub:', updateInfo);
       window.showUpdateBanner(updateInfo);
     });
+  }
+
+  // Listen for newly installed Steam/launcher games automatically synced in background
+  if (window.api && window.api.onNewGamesSynced) {
+    window.api.onNewGamesSynced((info) => {
+      if (!info || !info.added) return;
+      const count = info.added;
+      const sample = Array.isArray(info.titles) && info.titles.length > 0
+        ? info.titles.slice(0, 2).join(', ') + (info.titles.length > 2 ? ` +${info.titles.length - 2} more` : '')
+        : `${count} new title${count === 1 ? '' : 's'}`;
+      const detail = info.deferred > 0
+        ? `Cached best 1:1 cover for ${sample} in Vault (will inject when Xbox App closes).`
+        : `Downloaded and injected best 1:1 cover for ${sample}.`;
+      window.showToast('New Game Artwork Synced', detail, 'success');
+      if (window.rescanLibrary) window.rescanLibrary();
+    });
+  }
+
+  // Trigger a reliable startup GitHub update check right after renderer listeners are ready
+  if (window.api && window.api.checkForUpdates) {
+    setTimeout(async () => {
+      try {
+        const info = await window.api.checkForUpdates(true);
+        if (info && info.updateAvailable) {
+          console.log('[App] Startup update check found newer release:', info.latestVersion);
+          window.showUpdateBanner(info);
+        }
+      } catch (e) {
+        console.warn('[App] Startup update check error:', e);
+      }
+    }, 1200);
   }
 
   // Check initial shield status & first-launch tutorial

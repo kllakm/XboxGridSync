@@ -413,7 +413,7 @@
             </div>
             <div class="settings-profile-meta">
               <span class="settings-profile-name">Xbox Grid Sync</span>
-              <span class="version-badge" id="settingsPageVersion">v1.11.0</span>
+              <span class="version-badge" id="settingsPageVersion">v1.12.0</span>
             </div>
           </div>
 
@@ -474,7 +474,7 @@
                         resets</span>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Auto-Restore on Xbox App Updates">
-                      <input type="checkbox" id="settingAutoRestore" checked>
+                      <input type="checkbox" id="settingAutoRestore" tabindex="-1" checked>
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -486,7 +486,19 @@
                         seconds</span>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Live FileSystemWatcher Daemon">
-                      <input type="checkbox" id="settingLiveWatcher" checked>
+                      <input type="checkbox" id="settingLiveWatcher" tabindex="-1" checked>
+                      <span class="slider"></span>
+                    </label>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-label">
+                      <span class="setting-title">Auto-Sync Newly Installed Games</span>
+                      <span class="setting-desc">Automatically detects new Steam, Epic, GOG, EA, Ubisoft &amp;
+                        Battle.net games added to Xbox App, downloads their best 1:1 cover, and injects it safely</span>
+                    </div>
+                    <label class="switch" tabindex="0" aria-label="Auto-Sync Newly Installed Games">
+                      <input type="checkbox" id="settingAutoSyncNewGames" tabindex="-1" checked>
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -511,7 +523,7 @@
                       </div>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Windows Task Scheduler Update Shield">
-                      <input type="checkbox" id="settingTaskScheduler" checked>
+                      <input type="checkbox" id="settingTaskScheduler" tabindex="-1" checked>
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -529,7 +541,7 @@
                         closed</span>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Minimize to System Tray on Close">
-                      <input type="checkbox" id="settingCloseToTray" checked>
+                      <input type="checkbox" id="settingCloseToTray" tabindex="-1" checked>
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -541,7 +553,7 @@
                         (auto-enabled on ROG Ally &amp; handheld gaming PCs)</span>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Launch in Fullscreen Mode (FSE)">
-                      <input type="checkbox" id="settingFseDefault">
+                      <input type="checkbox" id="settingFseDefault" tabindex="-1">
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -553,7 +565,7 @@
                         cache after syncing covers (Gaming Services untouched)</span>
                     </div>
                     <label class="switch" tabindex="0" aria-label="Auto-Refresh Xbox App UI on Sync">
-                      <input type="checkbox" id="settingAutoRefreshXbox">
+                      <input type="checkbox" id="settingAutoRefreshXbox" tabindex="-1">
                       <span class="slider"></span>
                     </label>
                   </div>
@@ -563,7 +575,7 @@
               <!-- Section: Artwork Vault & Diagnostics -->
               <div class="settings-group settings-section" data-section="vault">
                 <div class="settings-card">
-                  <div class="settings-card-subheader">Vault &amp; Cache Tools</div>
+                  <div class="settings-card-subheader">Artwork Vault</div>
                   <div class="tools-grid">
                     <div class="tool-box">
                       <div class="tool-text">
@@ -595,52 +607,86 @@
 
                     <div class="tool-box">
                       <div class="tool-text">
-                        <span class="setting-title">Quick Start Tutorial</span>
-                        <span class="setting-desc">Reopen the guide explaining how Xbox Grid Sync and update protection
-                          work</span>
+                        <span class="setting-title">Clean Orphaned Vault Folders</span>
+                        <span class="setting-desc">Prunes cached artwork folders whose corresponding titles or shortcuts no
+                          longer exist in any launcher or Xbox cache.</span>
                       </div>
-                      <button class="btn btn-secondary" id="btnOpenTutorial">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <circle cx="12" cy="12" r="10"></circle>
-                          <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
-                          <line x1="12" y1="17" x2="12.01" y2="17"></line>
-                        </svg>
-                        <span>View Tutorial</span>
-                      </button>
-                    </div>
-
-                    <div class="tool-box">
-                      <div class="tool-text">
-                        <span class="setting-title">Restart Xbox PC App</span>
-                        <span class="setting-desc">Safely refreshes the Xbox PC App UI and thumbnail cache without interrupting Gaming Services</span>
-                      </div>
-                      <button class="btn btn-secondary" id="btnRestartXboxApp">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <polyline points="23 4 23 10 17 10"></polyline>
-                          <polyline points="1 20 1 14 7 14"></polyline>
-                          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                        </svg>
-                        <span>Restart Xbox PC App</span>
-                      </button>
-                    </div>
-
-                    <div class="tool-box">
-                      <div class="tool-text">
-                        <span class="setting-title">Export Diagnostic Report</span>
-                        <span class="setting-desc">Saves a sanitized .zip report to your Downloads folder with logs,
-                          system details, and library counts (usernames and keys automatically scrubbed).</span>
-                      </div>
-                      <button class="btn btn-secondary" id="btnExportDiagnostics">
+                      <button class="btn btn-secondary" id="btnCleanOrphans">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                           stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                          <polyline points="7 10 12 15 17 10"></polyline>
-                          <line x1="12" y1="15" x2="12" y2="3"></line>
+                          <path d="M3 6h18"></path>
+                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
                         </svg>
-                        <span>Export Report</span>
+                        <span>Clean Orphaned Folders</span>
                       </button>
                     </div>
+                  </div>
+                </div>
 
+                <div class="vault-cards-pair">
+                  <div class="settings-card vault-card-xbox">
+                    <div class="settings-card-subheader">Xbox PC App</div>
+                    <div class="tools-grid">
+                      <div class="tool-box">
+                        <div class="tool-text">
+                          <span class="setting-title">Restart Xbox PC App</span>
+                          <span class="setting-desc">Safely refreshes the Xbox PC App UI and thumbnail cache without interrupting Gaming Services</span>
+                        </div>
+                        <button class="btn btn-secondary" id="btnRestartXboxApp">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="23 4 23 10 17 10"></polyline>
+                            <polyline points="1 20 1 14 7 14"></polyline>
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                          </svg>
+                          <span>Restart Xbox PC App</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="settings-card vault-card-diagnostics">
+                    <div class="settings-card-subheader">Diagnostics &amp; Help</div>
+                    <div class="tools-grid">
+                      <div class="tool-box">
+                        <div class="tool-text">
+                          <span class="setting-title">Export Diagnostic Report</span>
+                          <span class="setting-desc">Saves a sanitized .zip report to your Downloads folder with logs,
+                            system details, and library counts (usernames and keys automatically scrubbed).</span>
+                        </div>
+                        <button class="btn btn-secondary" id="btnExportDiagnostics">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="15" x2="12" y2="3"></line>
+                          </svg>
+                          <span>Export Report</span>
+                        </button>
+                      </div>
+
+                      <div class="tool-box">
+                        <div class="tool-text">
+                          <span class="setting-title">Quick Start Tutorial</span>
+                          <span class="setting-desc">Reopen the guide explaining how Xbox Grid Sync and update protection
+                            work</span>
+                        </div>
+                        <button class="btn btn-secondary" id="btnOpenTutorial">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                          </svg>
+                          <span>View Tutorial</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-card">
+                  <div class="settings-card-subheader">Reset &amp; Recovery</div>
+                  <div class="tools-grid">
                     <div class="tool-box">
                       <div class="tool-text">
                         <span class="setting-title">Undo All Xbox Changes</span>
@@ -654,23 +700,6 @@
                           <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
                         </svg>
                         <span>Undo All Changes</span>
-                      </button>
-                    </div>
-
-                    <div class="tool-box">
-                      <div class="tool-text">
-                        <span class="setting-title">Clean Orphaned Vault Folders</span>
-                        <span class="setting-desc">Prunes cached artwork folders whose corresponding titles or shortcuts no
-                          longer exist in any launcher or Xbox cache.</span>
-                      </div>
-                      <button class="btn btn-secondary" id="btnCleanOrphans">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                          stroke-linecap="round" stroke-linejoin="round">
-                          <path d="M3 6h18"></path>
-                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                        </svg>
-                        <span>Clean Orphaned Folders</span>
                       </button>
                     </div>
 
@@ -719,7 +748,7 @@
                   <div class="setting-row">
                     <div class="setting-label">
                       <span class="setting-title">Check for Updates</span>
-                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.11.0. Queries GitHub releases for
+                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.12.0. Queries GitHub releases for
                         the latest versions.</span>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px;">
@@ -991,132 +1020,142 @@
   </div>
 
   <!-- ========================================================================
-       Quick Start Tutorial Modal
+       Full-Window Click-Through Onboarding Tutorial
        ======================================================================== -->
-  <div class="modal-backdrop" id="tutorialModal">
-    <div class="modal-sheet tutorial-sheet">
-      <div class="modal-header">
-        <div class="tutorial-header-title">
-          <div class="tutorial-logo-wrap">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-              <rect x="2" y="2" width="20" height="20" rx="6" fill="#00D05E" />
-              <path d="M7 17L17 7M7 7h10v10" stroke="#06080a" stroke-width="2.5" stroke-linecap="round"
-                stroke-linejoin="round" />
+  <div class="modal-backdrop onboarding-fullscreen" id="tutorialModal" style="display: none;">
+    <div class="onboarding-shell" role="dialog" aria-modal="true" aria-label="Xbox Grid Sync Onboarding">
+      <!-- Top Bar -->
+      <header class="onboarding-topbar">
+        <div class="onboarding-brand">
+          <div class="onboarding-brand-icon">
+            <svg width="24" height="24" viewBox="0 0 36 36" fill="none">
+              <rect x="13" y="4.5" width="18.5" height="18.5" rx="4.5" fill="#00A846" />
+              <rect x="4.5" y="13" width="18.5" height="18.5" rx="4.5" fill="#00FF87" />
             </svg>
           </div>
-          <div>
-            <h2>How Xbox Grid Sync Works</h2>
-            <span class="tutorial-header-sub">Quick guide to upgrading and permanently protecting your artwork</span>
+          <span class="onboarding-brand-name">Xbox Grid Sync</span>
+        </div>
+        <div class="onboarding-topbar-right">
+          <span class="onboarding-step-label" id="onboardingStepLabel">1 / 4</span>
+          <button type="button" class="btn btn-secondary btn-sm onboarding-skip-btn" id="btnCloseTutorialModal">Skip</button>
+        </div>
+      </header>
+
+      <!-- Centered Slide Stage -->
+      <div class="onboarding-stage">
+        <!-- Slide 1: Library -->
+        <div class="onboarding-slide active" data-slide="0">
+          <div class="onboarding-icon-box" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+            </svg>
+          </div>
+          <span class="onboarding-kicker">Library</span>
+          <h1 class="onboarding-title">Your Xbox library, upgraded</h1>
+          <p class="onboarding-desc">
+            Mirrors the games and shortcuts already in your Xbox PC App and selects crisp square artwork from SteamGridDB and official game stores automatically.
+          </p>
+        </div>
+
+        <!-- Slide 2: Artwork Studio -->
+        <div class="onboarding-slide" data-slide="1">
+          <div class="onboarding-icon-box" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 2v14a2 2 0 0 0 2 2h14"></path>
+              <path d="M18 22V8a2 2 0 0 0-2-2H2"></path>
+            </svg>
+          </div>
+          <span class="onboarding-kicker">Artwork Studio</span>
+          <h1 class="onboarding-title">Sync all, or customize any tile</h1>
+          <p class="onboarding-desc">
+            Use <strong>Sync All Artwork</strong> to apply everything at once, or click any tile to crop, pick another cover, generate an app icon tile, or restore the original.
+          </p>
+        </div>
+
+        <!-- Slide 3: Update Shield -->
+        <div class="onboarding-slide" data-slide="2">
+          <div class="onboarding-icon-box" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <polyline points="9 12 11 14 15 10"></polyline>
+            </svg>
+          </div>
+          <span class="onboarding-kicker">Update Shield</span>
+          <h1 class="onboarding-title">Keep your covers after updates</h1>
+          <p class="onboarding-desc">
+            Master covers are saved safely in your Artwork Vault. Pick how you want Xbox Grid Sync to protect them in the background.
+          </p>
+          <div class="onboarding-compare-grid">
+            <div class="onboarding-compare-card recommended">
+              <span class="onboarding-card-tag">Recommended</span>
+              <h3>System Tray</h3>
+              <p>Stays minimized to the tray, catches newly installed games, and restores reset covers once the Xbox App closes.</p>
+            </div>
+            <div class="onboarding-compare-card">
+              <span class="onboarding-card-tag alt">No tray icon</span>
+              <h3>Task Scheduler</h3>
+              <p>Runs silently on logon, after Xbox App updates, and every 30 minutes without keeping the app open.</p>
+            </div>
           </div>
         </div>
-        <button class="modal-close-btn" id="btnCloseTutorialModal">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
+
+        <!-- Slide 4: Ready to go -->
+        <div class="onboarding-slide" data-slide="3">
+          <div class="onboarding-icon-box" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="6" y1="12" x2="10" y2="12"></line>
+              <line x1="8" y1="10" x2="8" y2="14"></line>
+              <line x1="15" y1="13" x2="15.01" y2="13"></line>
+              <line x1="18" y1="11" x2="18.01" y2="11"></line>
+              <rect x="2" y="6" width="20" height="12" rx="6"></rect>
+            </svg>
+          </div>
+          <span class="onboarding-kicker">Ready to go</span>
+          <h1 class="onboarding-title">Works with desktop or controller</h1>
+          <p class="onboarding-desc">
+            Navigate with mouse, keyboard, or gamepad, and press <strong>F11</strong> to switch between Desktop and Fullscreen mode. Reopen this guide anytime from <strong>Settings &rarr; Vault &amp; Diagnostics</strong>.
+          </p>
+          <label class="onboarding-dont-show">
+            <input type="checkbox" id="chkDontShowTutorialAgain" checked>
+            <span>Don't show this on startup again</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Bottom Navigation -->
+      <footer class="onboarding-nav">
+        <button type="button" class="btn btn-secondary onboarding-nav-btn" id="btnTutorialPrev" style="visibility: hidden;" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6"></polyline>
           </svg>
+          <span>Back</span>
         </button>
-      </div>
 
-      <div class="modal-body tutorial-body">
-        <!-- 3 Quick Steps -->
-        <div class="tutorial-section-title">The 3-Step Workflow</div>
-        <div class="tutorial-steps-grid">
-          <div class="tutorial-step-card">
-            <div class="step-badge">1</div>
-            <div class="step-title">Auto-Discovery &amp; Selection</div>
-            <p class="step-desc">
-              Directly mirrors your Xbox PC App collection without crawling your hard drives. On initial scan, the app
-              automatically finds and pre-selects the best 1:1 square artwork from SteamGridDB and Steam.
-            </p>
-          </div>
-
-          <div class="tutorial-step-card">
-            <div class="step-badge">2</div>
-            <div class="step-title">Review or Customize</div>
-            <p class="step-desc">
-              All games show a <strong>Ready to Sync</strong> indicator. Click any game card to open the Studio, search
-              community alternatives, or drag-and-drop custom images.
-            </p>
-          </div>
-
-          <div class="tutorial-step-card">
-            <div class="step-badge">3</div>
-            <div class="step-title">1-Click Push to Xbox</div>
-            <p class="step-desc">
-              Click <strong>Sync All Artwork</strong> to inject all high-resolution square covers directly into your
-              Xbox App folder with automatic original backups.
-            </p>
-          </div>
+        <div class="onboarding-dots" role="tablist" aria-label="Onboarding steps">
+          <button type="button" class="onboarding-dot active" data-dot="0" aria-label="Step 1"></button>
+          <button type="button" class="onboarding-dot" data-dot="1" aria-label="Step 2"></button>
+          <button type="button" class="onboarding-dot" data-dot="2" aria-label="Step 3"></button>
+          <button type="button" class="onboarding-dot" data-dot="3" aria-label="Step 4"></button>
         </div>
 
-        <!-- 2 Protection Options -->
-        <div class="tutorial-section-title" style="margin-top: 20px;">
-          <span>Protecting Against Xbox App Update Wipes</span>
-          <span class="tutorial-hint-tag">Choose either option below</span>
+        <div class="onboarding-nav-right">
+          <button type="button" class="btn btn-primary onboarding-nav-btn" id="btnTutorialNext">
+            <span>Next</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="btn btn-primary onboarding-nav-btn" id="btnGetStartedTutorial" style="display: none;">
+            <span>Get Started</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
         </div>
-        <p class="tutorial-subtext">
-          Microsoft Store updates periodically wipe the Xbox App's thumbnail cache. Xbox Grid Sync provides two ways to
-          stay permanently protected:
-        </p>
-
-        <div class="tutorial-options-grid">
-          <div class="protection-option-card recommended">
-            <div class="option-header">
-              <div class="option-tag">Recommended</div>
-              <div class="option-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#00FF87" stroke-width="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                </svg>
-                <span>Option 1: Live System Tray Shield</span>
-              </div>
-            </div>
-            <p class="option-desc">
-              Leave Xbox Grid Sync minimized to your Windows System Tray. The built-in FileSystemWatcher continuously
-              guards the Xbox App folder and silently restores your covers within 3 seconds whenever an update resets
-              them.
-            </p>
-            <div class="option-meta">
-              <span class="meta-bullet">&bull; Instant 3-second recovery</span>
-              <span class="meta-bullet">&bull; Ultra-low RAM footprint (&lt;40MB)</span>
-            </div>
-          </div>
-
-          <div class="protection-option-card">
-            <div class="option-header">
-              <div class="option-tag alt">Headless / No App Running</div>
-              <div class="option-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <polyline points="12 6 12 12 16 14"></polyline>
-                </svg>
-                <span>Option 2: Windows Task Scheduler</span>
-              </div>
-            </div>
-            <p class="option-desc">
-              Enable the Task Scheduler in Settings. Windows registers an automated task triggered on <strong>Event ID
-                854</strong> (Xbox App update) and <strong>User Logon</strong> that runs silently in the background
-              (<code>--restore-silent</code>) without keeping the app open.
-            </p>
-            <div class="option-meta">
-              <span class="meta-bullet">&bull; Zero background tray processes</span>
-              <span class="meta-bullet">&bull; Triggers automatically on Windows events</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="modal-footer tutorial-footer">
-        <label class="tutorial-checkbox-label">
-          <input type="checkbox" id="chkDontShowTutorialAgain" checked>
-          <span>Don't show this guide on startup again</span>
-        </label>
-        <button class="btn btn-primary" id="btnGetStartedTutorial">
-          <span>Get Started</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <polyline points="9 18 15 12 9 6"></polyline>
-          </svg>
-        </button>
-      </div>
+      </footer>
     </div>
   </div>
 

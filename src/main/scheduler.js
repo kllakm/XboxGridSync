@@ -65,6 +65,10 @@ class TaskSchedulerManager {
     <LogonTrigger>
       <Enabled>true</Enabled>
       <Delay>PT45S</Delay>
+      <Repetition>
+        <Interval>PT30M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
     </LogonTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>

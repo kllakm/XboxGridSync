@@ -18,6 +18,8 @@ class ConfigManager {
       closeToTray: true,
       startMinimized: false,
       autoRefreshXboxApp: false,
+      autoSyncNewGames: true,
+      skippedAutoSyncIds: [],
       hasSeenTutorial: false,
       customGames: []
     };
@@ -86,6 +88,22 @@ class ConfigManager {
     const games = (this.config.customGames || []).filter(g => g.id !== gameId);
     this.set('customGames', games);
     return games;
+  }
+
+  addSkippedAutoSyncId(id) {
+    if (!id) return this.config.skippedAutoSyncIds || [];
+    const norm = String(id).trim().toLowerCase();
+    if (!norm) return this.config.skippedAutoSyncIds || [];
+    const list = new Set((this.config.skippedAutoSyncIds || []).map((v) => String(v).trim().toLowerCase()).filter(Boolean));
+    list.add(norm);
+    return this.set('skippedAutoSyncIds', Array.from(list)).skippedAutoSyncIds;
+  }
+
+  removeSkippedAutoSyncId(id) {
+    if (!id) return this.config.skippedAutoSyncIds || [];
+    const norm = String(id).trim().toLowerCase();
+    const filtered = (this.config.skippedAutoSyncIds || []).filter((v) => String(v).trim().toLowerCase() !== norm);
+    return this.set('skippedAutoSyncIds', filtered).skippedAutoSyncIds;
   }
 }
 
