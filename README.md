@@ -11,12 +11,9 @@
 
 ![Desktop Library](./docs/xboxgridsync1.jpg "Desktop Library View")
 
-| | |
-| :---: | :---: |
-| ![Fullscreen Experience (FSE) & Controller Mode](./docs/xboxgridsync-fse.jpg "Fullscreen Experience (FSE) & Controller Mode") | ![Artwork Studio](./docs/xboxgridsync2.jpg "Artwork Studio") |
-| **Fullscreen & Controller Mode** | **Artwork Studio** |
-| ![List View](./docs/xboxgridsync-list.jpg "List View") | ![Settings](./docs/xboxgridsync3.png "Settings") |
-| **List View** | **Settings** |
+![Fullscreen Experience (FSE) & Controller Mode](./docs/xboxgridsync-fse.jpg "Fullscreen Experience (FSE) & Controller Mode")
+
+![List View](./docs/xboxgridsync-list.jpg "List View")
 
 ## Overview
 
@@ -32,6 +29,8 @@ Third-party games and custom shortcuts added to the **Xbox PC App** often appear
 - **Safe Backup & Recovery** — Stores master covers in a local Artwork Vault with one-click restore, Undo All Xbox Changes, and sanitized diagnostic exports.
 - **Native Xbox Fluent UI** — Matches the Xbox PC App look and feel with automatic update notifications and a guided onboarding walkthrough.
 
+![Artwork Studio](./docs/xboxgridsync2.jpg "Customize Artwork 1:1 Crop Studio")
+
 ## Download & Installation
 
 Download the latest release from the [GitHub Releases](https://github.com/kllakm/XboxGridSync/releases) page:
@@ -44,6 +43,8 @@ Download the latest release from the [GitHub Releases](https://github.com/kllakm
 Both builds share `%APPDATA%\XboxGridSync\` for your Artwork Vault and settings, so switching between them preserves everything.
 
 **Quick start:** Launch Xbox Grid Sync, let it scan your Xbox App library, and click **Sync All Artwork**.
+
+![Settings](./docs/xboxgridsync3.png "Settings Screen")
 
 ## Building from Source
 
