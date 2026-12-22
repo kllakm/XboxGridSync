@@ -48,6 +48,7 @@ window.ModalManager = {
     const backBtn = document.getElementById('btnBackFromOverride');
     const cancelBtn = document.getElementById('btnCancelOverridePage');
     const applyBtn = document.getElementById('btnApplyOverridePage');
+    const restoreOrigBtn = document.getElementById('btnRestoreOriginalCover');
     const deleteCustomBtn = document.getElementById('btnDeleteCustomTitle');
 
     const searchInput = document.getElementById('overrideSearchInput');
@@ -60,7 +61,9 @@ window.ModalManager = {
     const sourceButtons = {
       all: document.getElementById('filterSourceAll'),
       sgdb: document.getElementById('filterSourceSgdb'),
-      steam: document.getElementById('filterSourceSteam')
+      stores: document.getElementById('filterSourceStores'),
+      steam: document.getElementById('filterSourceSteam'),
+      icons: document.getElementById('filterSourceIcons')
     };
 
     // Close / Navigation
@@ -265,17 +268,28 @@ window.ModalManager = {
 
     if (sourceButtons.all) sourceButtons.all.addEventListener('click', () => setSourceFilter('all'));
     if (sourceButtons.sgdb) sourceButtons.sgdb.addEventListener('click', () => setSourceFilter('sgdb'));
+    if (sourceButtons.stores) sourceButtons.stores.addEventListener('click', () => setSourceFilter('stores'));
     if (sourceButtons.steam) sourceButtons.steam.addEventListener('click', () => setSourceFilter('steam'));
+    if (sourceButtons.icons) sourceButtons.icons.addEventListener('click', () => setSourceFilter('icons'));
 
     // Search Database
     const performSearch = async () => {
       const query = searchInput.value.trim();
       if (!query) return;
       const listEl = document.getElementById('overrideMatchesList');
-      listEl.innerHTML = '<div style="padding: 14px; color: var(--text-muted); font-size: 12px; text-align: center;">Searching Steam &amp; SteamGridDB for square and cover art...</div>';
+      listEl.innerHTML = '<div style="padding: 14px; color: var(--text-muted); font-size: 12px; text-align: center;">Searching SteamGridDB, official stores &amp; app icons...</div>';
 
       try {
-        const matches = await window.api.searchAlternatives(query, this.currentOverrideGame?.appId);
+        const g = this.currentOverrideGame;
+        const gameMeta = g ? {
+          id: g.id,
+          title: g.title,
+          launcher: g.launcher,
+          source: g.source,
+          installPath: g.installPath,
+          executableName: g.executableName
+        } : null;
+        const matches = await window.api.searchAlternatives(query, g?.appId, gameMeta);
         this.rawMatches = matches || [];
         this.filterAndRenderMatches();
       } catch (err) {
@@ -391,9 +405,10 @@ window.ModalManager = {
           );
 
           if (res.success) {
-            window.maybeShowXboxRefreshToast(
+            await window.maybeShowXboxRefreshToast(
               'Artwork Injected!',
-              `Lossless 1:1 square PNG saved to Xbox App & Vault for "${this.currentOverrideGame.title}".`
+              `Lossless 1:1 square PNG saved to Xbox App & Vault for "${this.currentOverrideGame.title}".`,
+              { manifestUpdatePending: !!res.manifestUpdatePending }
             );
             if (this.onOverrideApplyCallback) {
               this.onOverrideApplyCallback(this.currentOverrideGame.id, res.coverUrl);
@@ -412,6 +427,38 @@ window.ModalManager = {
             </svg>
             <span>Save &amp; Inject to Xbox</span>
           `;
+        }
+      });
+    }
+
+    // Restore Original Cover Button
+    if (restoreOrigBtn) {
+      restoreOrigBtn.addEventListener('click', async () => {
+        if (!this.currentOverrideGame) return;
+        const g = this.currentOverrideGame;
+        if (!confirm(`Restore the original Xbox App cover for "${g.title}"?\n\nThis removes the custom cover from your Vault so Update Shield won't re-apply it.`)) {
+          return;
+        }
+        restoreOrigBtn.disabled = true;
+        try {
+          const res = await window.api.restoreOriginalCover(g);
+          if (res && res.success) {
+            await window.maybeShowXboxRefreshToast(
+              'Original Restored',
+              res.restoredBackup
+                ? `Restored original cover for "${g.title}".`
+                : `Removed custom cover override for "${g.title}".`,
+              { manifestUpdatePending: !!res.manifestUpdatePending }
+            );
+            closeStudio();
+            if (window.rescanLibrary) await window.rescanLibrary();
+          } else {
+            window.showToast('Restore Failed', res?.error || 'Could not restore original cover.', 'error');
+          }
+        } catch (err) {
+          window.showToast('Error', err.message, 'error');
+        } finally {
+          restoreOrigBtn.disabled = false;
         }
       });
     }
@@ -468,6 +515,19 @@ window.ModalManager = {
     const deleteCustomBtn = document.getElementById('btnDeleteCustomTitle');
     if (deleteCustomBtn) {
       deleteCustomBtn.style.display = isCustom ? 'inline-flex' : 'none';
+    }
+
+    // Show or hide Restore Original Cover button
+    const restoreOrigBtn = document.getElementById('btnRestoreOriginalCover');
+    if (restoreOrigBtn) {
+      restoreOrigBtn.style.display = game.hasVaultCover ? 'inline-flex' : 'none';
+      if (!game.isDemo && window.api && window.api.hasOriginalBackup) {
+        window.api.hasOriginalBackup(game).then((hasBak) => {
+          if (this.currentOverrideGame && this.currentOverrideGame.id === game.id) {
+            restoreOrigBtn.style.display = (hasBak || game.hasVaultCover) ? 'inline-flex' : 'none';
+          }
+        }).catch(() => {});
+      }
     }
 
     // Switch views to full-app override view
@@ -597,10 +657,15 @@ window.ModalManager = {
     listEl.innerHTML = '';
 
     let filtered = this.rawMatches || [];
+    const storeSources = new Set(['Xbox Store', 'PlayStation Store', 'Nintendo eShop', 'IGN']);
     if (this.currentSourceFilter === 'steam') {
-      filtered = filtered.filter(m => (m.source || 'SteamStore') !== 'SteamGridDB');
+      filtered = filtered.filter(m => !m.source || m.source === 'SteamStore');
     } else if (this.currentSourceFilter === 'sgdb') {
       filtered = filtered.filter(m => m.source === 'SteamGridDB');
+    } else if (this.currentSourceFilter === 'stores') {
+      filtered = filtered.filter(m => storeSources.has(m.source));
+    } else if (this.currentSourceFilter === 'icons') {
+      filtered = filtered.filter(m => m.source === 'AppIcon');
     }
 
     if (filtered.length === 0) {
@@ -608,16 +673,21 @@ window.ModalManager = {
       return;
     }
 
-    filtered.slice(0, 20).forEach(match => {
+    filtered.slice(0, 28).forEach(match => {
       const item = document.createElement('div');
       item.className = 'match-item';
       item.tabIndex = 0;
 
       const isSgdb = match.source === 'SteamGridDB';
-      const isSquare = match.badge && match.badge.includes('1:1');
+      const isSquare = (match.badge && match.badge.includes('1:1')) || match.isSquare;
 
       let badgeClass = 'steam';
-      if (isSquare) badgeClass = 'square';
+      if (match.source === 'Xbox Store') badgeClass = 'store-xbox';
+      else if (match.source === 'PlayStation Store') badgeClass = 'store-ps';
+      else if (match.source === 'Nintendo eShop') badgeClass = 'store-nintendo';
+      else if (match.source === 'IGN') badgeClass = 'store-ign';
+      else if (match.source === 'AppIcon') badgeClass = 'app-icon';
+      else if (isSquare) badgeClass = 'square';
       else if (isSgdb) badgeClass = 'sgdb';
 
       const badgeText = match.badge || (isSgdb ? 'SteamGridDB' : 'Steam Store');
@@ -823,6 +893,58 @@ window.ModalManager = {
       openSchedulerGuiBtn.addEventListener('click', async () => {
         await window.api.openTaskSchedulerGui();
         window.showToast('Task Scheduler Opened', 'Opened taskschd.msc. Look for "Xbox Grid Sync - Automated Artwork Update Shield" in Task Scheduler Library.', 'info');
+      });
+    }
+
+    // Export Sanitized Diagnostic Report
+    const exportDiagBtn = document.getElementById('btnExportDiagnostics');
+    if (exportDiagBtn) {
+      exportDiagBtn.addEventListener('click', async () => {
+        try {
+          exportDiagBtn.disabled = true;
+          window.showToast('Exporting Diagnostics', 'Building sanitized diagnostic .zip report...', 'info');
+          const res = await window.api.exportDiagnostics();
+          if (res && res.success) {
+            window.showToast('Report Exported', `Saved ${res.fileName} to Downloads.`, 'success');
+          } else {
+            window.showToast('Export Failed', res?.error || 'Could not export diagnostic report.', 'error');
+          }
+        } catch (err) {
+          window.showToast('Export Error', err.message, 'error');
+        } finally {
+          exportDiagBtn.disabled = false;
+        }
+      });
+    }
+
+    // Undo All Xbox Changes (preserves Vault)
+    const undoAllBtn = document.getElementById('btnUndoAllChanges');
+    if (undoAllBtn) {
+      undoAllBtn.addEventListener('click', async () => {
+        if (!confirm('Undo all changes made to the Xbox App?\n\n• Restores backed-up original covers\n• Reverts custom shortcut image paths\n• Disables Update Shield & scheduled task\n\nYour Artwork Vault backups remain safe. Continue?')) return;
+        try {
+          undoAllBtn.disabled = true;
+          const res = await window.api.undoAllXboxChanges();
+          if (res && res.success) {
+            if (autoRestoreCheck) autoRestoreCheck.checked = false;
+            if (watcherCheck) watcherCheck.checked = false;
+            if (schedulerCheck) schedulerCheck.checked = false;
+            this._initialSchedulerEnabled = false;
+            if (window.updateShieldBadge) window.updateShieldBadge(false);
+            await this.refreshSchedulerBadge();
+            await window.maybeShowXboxRefreshToast(
+              'Changes Reverted',
+              `Restored ${res.restoredCovers} cover(s) and reverted ${res.revertedManifests} shortcut path(s). Update Shield paused.`,
+              { manifestUpdatePending: !!res.manifestUpdatePending }
+            );
+          } else {
+            window.showToast('Undo Failed', res?.error || 'Could not undo Xbox changes.', 'error');
+          }
+        } catch (err) {
+          window.showToast('Undo Error', err.message, 'error');
+        } finally {
+          undoAllBtn.disabled = false;
+        }
       });
     }
 

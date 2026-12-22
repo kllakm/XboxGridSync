@@ -9,16 +9,20 @@ contextBridge.exposeInMainWorld('api', {
   // Artwork & Sync
   resolveArtwork: (game, options) => ipcRenderer.invoke('art:resolve', game, options),
   resolveAll: (games, options) => ipcRenderer.invoke('art:resolveAll', games, options),
-  searchAlternatives: (title, appId) => ipcRenderer.invoke('art:searchAlternatives', title, appId),
+  searchAlternatives: (title, appId, gameMeta = null) => ipcRenderer.invoke('art:searchAlternatives', title, appId, gameMeta),
   fetchImageAsDataUrl: (urlOrPath) => ipcRenderer.invoke('art:fetchAsDataUrl', urlOrPath),
   applyCustomCover: (gameId, dataUrlOrPath, metadata) =>
     ipcRenderer.invoke('art:applyCustomCover', gameId, dataUrlOrPath, metadata),
+  hasOriginalBackup: (game) => ipcRenderer.invoke('art:hasOriginalBackup', game),
+  restoreOriginalCover: (game) => ipcRenderer.invoke('art:restoreOriginal', game),
 
   // Xbox App Injection & Repair
   restartXboxApp: () => ipcRenderer.invoke('xbox:restart'),
   getXboxProcessStatus: () => ipcRenderer.invoke('xbox:status'),
   terminateXboxProcesses: () => ipcRenderer.invoke('xbox:terminate'),
   restoreVaultToXbox: () => ipcRenderer.invoke('xbox:restoreVault'),
+  undoAllXboxChanges: () => ipcRenderer.invoke('xbox:undoAll'),
+  exportDiagnostics: () => ipcRenderer.invoke('diagnostics:export'),
   cleanOrphanedVaultFolders: () => ipcRenderer.invoke('vault:cleanOrphans'),
   clearAllData: () => ipcRenderer.invoke('vault:clearAll'),
   clearXboxCache: () => ipcRenderer.invoke('vault:clearXboxCache'),

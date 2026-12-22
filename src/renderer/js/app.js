@@ -82,7 +82,8 @@ window.showToast = function (title, message, type = 'info', options = {}) {
   dismissTimer = setTimeout(dismiss, duration);
 };
 
-window.maybeShowXboxRefreshToast = async function (title, message) {
+window.maybeShowXboxRefreshToast = async function (title, message, options = {}) {
+  const manifestUpdatePending = !!(options && options.manifestUpdatePending);
   let xboxRunning = false;
   try {
     if (window.api && window.api.getXboxProcessStatus) {
@@ -91,7 +92,7 @@ window.maybeShowXboxRefreshToast = async function (title, message) {
     }
   } catch (e) {}
 
-  if (!xboxRunning) {
+  if (!xboxRunning && !manifestUpdatePending) {
     window.showToast(title, message, 'success');
     return;
   }
@@ -119,9 +120,13 @@ window.maybeShowXboxRefreshToast = async function (title, message) {
     return;
   }
 
+  const refreshDetail = manifestUpdatePending
+    ? 'Shortcut manifest update queued — click "Refresh Xbox App" to apply immediately.'
+    : 'Xbox App is open — refresh to view updated tiles.';
+
   window.showToast(
     title,
-    `${message} Xbox App is open — refresh to view updated tiles.`,
+    `${message} ${refreshDetail}`,
     'success',
     {
       action: {
@@ -503,7 +508,11 @@ async function syncSingleGame(game) {
     const res = await window.api.resolveArtwork(game);
     if (res.success) {
       onGameCoverUpdated(game.id, res.coverUrl);
-      await window.maybeShowXboxRefreshToast('Protected!', `Cover for "${game.title}" saved to Vault and injected into Xbox App.`);
+      await window.maybeShowXboxRefreshToast(
+        'Protected!',
+        `Cover for "${game.title}" saved to Vault and injected into Xbox App.`,
+        { manifestUpdatePending: !!res.manifestUpdatePending }
+      );
     } else {
       window.showToast('Sync Warning', res.error || 'Failed to resolve artwork', 'warning');
     }
@@ -534,9 +543,11 @@ async function syncAllGames() {
     const realGames = state.games.filter(g => !g.isDemo);
     const results = realGames.length > 0 ? await window.api.resolveAll(realGames) : [];
     let succeeded = 0;
+    let anyManifestPending = false;
     for (const r of results) {
       if (r.success) {
         succeeded++;
+        if (r.manifestUpdatePending) anyManifestPending = true;
         onGameCoverUpdated(r.gameId, r.coverUrl);
       }
     }
@@ -546,7 +557,8 @@ async function syncAllGames() {
     } else {
       await window.maybeShowXboxRefreshToast(
         'Sync Completed!',
-        `Successfully upgraded and protected ${succeeded}/${results.length} titles in the Xbox PC App.`
+        `Successfully upgraded and protected ${succeeded}/${results.length} titles in the Xbox PC App.`,
+        { manifestUpdatePending: anyManifestPending }
       );
     }
   } catch (err) {

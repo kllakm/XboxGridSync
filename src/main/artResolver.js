@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const vault = require('./vault');
 const config = require('./config');
+const storeArtwork = require('./storeArtwork');
+const appIconTiles = require('./appIconTiles');
 
 // Internal built-in SteamGridDB API backup key for expanded community grid queries
 const BUILTIN_SGDB_KEY = Buffer.from('NzIyMzUxYWRkYTUxMjZjNjhjMTM4ZjE1OGU1Y2U5OTM=', 'base64').toString('utf8');
@@ -381,6 +383,18 @@ class ArtworkResolver {
       return result;
     }
 
+    // 4B. Query official multi-store 1:1 square artwork (Xbox Store, PlayStation Store, Nintendo eShop, IGN)
+    if (cleaned) {
+      try {
+        const storeMatch = await storeArtwork.findBestExactMatch(cleaned);
+        if (storeMatch && storeMatch.url) {
+          const result = { url: storeMatch.url, source: storeMatch.source, isSquare: true };
+          this.urlCache.set(cacheKey, result);
+          return result;
+        }
+      } catch (e) {}
+    }
+
     // 5. Fallback to Steam Store 2:3 vertical cover if resolvedAppId is available
     if (resolvedAppId) {
       const result = {
@@ -390,6 +404,20 @@ class ArtworkResolver {
       };
       this.urlCache.set(cacheKey, result);
       return result;
+    }
+
+    // 5B. For desktop apps/shortcuts with an executable, build a clean native App Icon tile before falling back to generic SVG
+    const isShortcutOrApp = ['SHORTCUT', 'CUSTOM'].includes(String(game.launcher || '').toUpperCase()) ||
+      ['xbox_shortcut', 'custom_manifest', 'user_custom'].includes(String(game.source || '').toLowerCase());
+    if (isShortcutOrApp) {
+      try {
+        const iconTiles = await appIconTiles.generateTilesForGame(game);
+        if (iconTiles.length > 0) {
+          const result = { url: iconTiles[0].previewUrl, source: 'app_icon_dark', isSquare: true };
+          this.urlCache.set(cacheKey, result);
+          return result;
+        }
+      } catch (e) {}
     }
 
     // 6. Universal Fallback: Elegant 1:1 Acrylic Card Template
@@ -404,15 +432,47 @@ class ArtworkResolver {
     }
   }
 
-  // Search alternatives from both Steam Store and built-in SteamGridDB
-  async searchAlternatives(gameTitle, appId = null) {
+  // Search alternatives across SteamGridDB, official game stores, Steam Store, and native App Icon tiles
+  async searchAlternatives(gameTitle, appId = null, gameMeta = null) {
     const cleaned = this.cleanTitle(gameTitle);
     const steamPromise = this.searchSteamStore(cleaned);
     const sgdbPromise = this.searchSteamGridDBGrids(cleaned, BUILTIN_SGDB_KEY, appId);
+    const storesPromise = storeArtwork.searchAll(cleaned, 4).catch(() => []);
+    const iconTilesPromise = gameMeta
+      ? appIconTiles.generateTilesForGame(gameMeta).catch(() => [])
+      : Promise.resolve([]);
 
-    const [steamResults, sgdbResults] = await Promise.all([steamPromise, sgdbPromise]);
-    // Prioritize SteamGridDB square results, then Steam Store
-    return [...sgdbResults, ...steamResults];
+    const [steamResults, sgdbResults, storeResults, iconResults] = await Promise.all([
+      steamPromise,
+      sgdbPromise,
+      storesPromise,
+      iconTilesPromise
+    ]);
+
+    const mappedStores = (storeResults || []).map((item) => ({
+      appId: `STORE-${item.source.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`,
+      name: item.title || cleaned,
+      similarity: item.matchScore || 0.8,
+      previewUrl: item.url,
+      fallbackUrl: item.thumbUrl || item.url,
+      tinyImage: item.thumbUrl || item.url,
+      source: item.source,
+      badge: `${item.source} · 1:1`,
+      isSquare: true
+    }));
+
+    const isShortcutOrApp = gameMeta && (
+      ['SHORTCUT', 'CUSTOM'].includes(String(gameMeta.launcher || '').toUpperCase()) ||
+      ['xbox_shortcut', 'custom_manifest', 'user_custom'].includes(String(gameMeta.source || '').toLowerCase())
+    );
+    const hasExactMatch = [...sgdbResults, ...mappedStores].some((r) => (r.similarity || 0) >= 0.99);
+
+    if (isShortcutOrApp && !hasExactMatch && iconResults.length > 0) {
+      return [...iconResults, ...sgdbResults, ...mappedStores, ...steamResults];
+    }
+
+    // Prioritize SteamGridDB 1:1 -> Official Store 1:1 -> Steam Store -> App Icon tiles
+    return [...sgdbResults, ...mappedStores, ...steamResults, ...iconResults];
   }
 
   async searchSteamGridDBGrids(gameTitle, apiKey, appId = null) {
@@ -721,6 +781,32 @@ class ArtworkResolver {
       console.warn(`[ArtResolver] SteamGridDB square fetch failed for "${game.title}":`, sgdbErr.message);
     }
 
+    // Tier 1B: Official multi-store 1:1 square artwork (Xbox Store, PlayStation Store, Nintendo eShop, IGN)
+    const cleanedTitleForStore = this.cleanTitle(game.title);
+    if (cleanedTitleForStore) {
+      try {
+        const storeMatch = await storeArtwork.findBestExactMatch(cleanedTitleForStore);
+        if (storeMatch && storeMatch.url) {
+          const buffer = await this.downloadBuffer(storeMatch.url);
+          vault.saveCover(game, buffer, {
+            ...game,
+            source: storeMatch.source,
+            url: storeMatch.url,
+            isPreCropped: true
+          });
+          return {
+            buffer,
+            source: storeMatch.source,
+            url: storeMatch.url,
+            gameId: game.id,
+            isNew: true
+          };
+        }
+      } catch (storeErr) {
+        console.warn(`[ArtResolver] Store artwork fetch failed for "${game.title}":`, storeErr.message);
+      }
+    }
+
     // Tier 2: Default Fallback to Steam Store 2:3 Cover (if Steam AppID is available)
     if (game.appId) {
       try {
@@ -808,6 +894,23 @@ class ArtworkResolver {
         });
         return { buffer, source: 'local_thumbnail_fallback', gameId: game.id, isNew: true };
       } catch (err) { }
+    }
+
+    // Tier 2B: Native App Icon tile (Dark) for desktop apps/shortcuts before generic SVG template
+    const isShortcutOrApp = ['SHORTCUT', 'CUSTOM'].includes(String(game.launcher || '').toUpperCase()) ||
+      ['xbox_shortcut', 'custom_manifest', 'user_custom'].includes(String(game.source || '').toLowerCase());
+    if (isShortcutOrApp) {
+      try {
+        const iconTiles = await appIconTiles.generateTilesForGame(game);
+        if (iconTiles.length > 0 && iconTiles[0].buffer) {
+          vault.saveCover(game, iconTiles[0].buffer, {
+            ...game,
+            source: 'app_icon_dark',
+            isPreCropped: true
+          });
+          return { buffer: iconTiles[0].buffer, source: 'app_icon_dark', gameId: game.id, isNew: true };
+        }
+      } catch (iconErr) {}
     }
 
     // Tier 3: Secondary Fallback (Generated High-Res Acrylic Card)

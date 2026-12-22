@@ -506,19 +506,26 @@ class GameScanner {
               const targetCheck = execName ? path.join(installPath, execName) : installPath;
 
               if (isCustom) {
-                // Verify custom game target executable actually exists on disk
-                if (!installPath || (!fs.existsSync(targetCheck) && !fs.existsSync(installPath))) {
+                const isUwpApp = execName.includes('!');
+                const isFsPath = /^[a-zA-Z]:[\\/]/.test(installPath) || /^\\\\/.test(installPath);
+                // Keep UWP/Store app entries (where execName is an AUMID like FamilyName!AppId)
+                // Only prune filesystem-path entries that no longer exist on disk
+                if (!isUwpApp && isFsPath && !fs.existsSync(targetCheck) && !fs.existsSync(installPath)) {
                   pruneKeys.push(item._mapKey || rawId);
                   continue; // Dead custom game
                 }
+                if (!isUwpApp && !installPath && !execName) {
+                  pruneKeys.push(item._mapKey || rawId);
+                  continue;
+                }
 
                 // If this is an orphan entry from a shortcut that was deleted from Xbox App:
-                const resolvedTarget = path.resolve(installPath).toLowerCase();
+                const resolvedTarget = isFsPath ? path.resolve(installPath).toLowerCase() : '';
                 const itemTitleNorm = (item.title || item.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
                 const rawIdLower = String(rawId).toLowerCase();
 
                 // If this game was already discovered from ExternalAppShortcut, do not duplicate from CLM
-                if (validShortcutTargets.has(resolvedTarget) || validShortcutIds.has(rawIdLower) || (itemTitleNorm && validShortcutTitles.has(itemTitleNorm))) {
+                if ((resolvedTarget && validShortcutTargets.has(resolvedTarget)) || validShortcutIds.has(rawIdLower) || (itemTitleNorm && validShortcutTitles.has(itemTitleNorm))) {
                   continue;
                 }
               }
@@ -559,16 +566,23 @@ class GameScanner {
               }
 
               // Determine exact image path Xbox App uses
+              const alnumCustomId = String(rawId).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'app';
+              const clmImagesRoot = path.join(this.xboxPackagePath, 'LocalState', 'CustomLibraryManagement', 'images');
+              const ownCustomImgPath = path.join(clmImagesRoot, `xgs-custom-${alnumCustomId}.png`);
+              const isCustomApp = isCustom && baseDir === path.join(this.xboxPackagePath, 'LocalState');
+
               let targetImagePath;
               if (isCustom && item.imagePath) {
                 targetImagePath = require('./injector').normalizeXboxImagePath(item.imagePath, provDir);
               }
               if (!targetImagePath && isCustom) {
                 const clmImgCandidate = path.join(provDir, 'images', `${vault.sanitizeIdentifier(rawId)}.png`);
-                if (fs.existsSync(clmImgCandidate)) {
+                if (fs.existsSync(ownCustomImgPath)) {
+                  targetImagePath = ownCustomImgPath;
+                } else if (fs.existsSync(clmImgCandidate)) {
                   targetImagePath = clmImgCandidate;
                 } else {
-                  targetImagePath = path.join(provDir, `${vault.sanitizeIdentifier(rawId)}.png`);
+                  targetImagePath = ownCustomImgPath;
                 }
               } else if (!targetImagePath) {
                 targetImagePath = path.join(provDir, `${rawId.replace(/:/g, '_')}.png`);
@@ -581,18 +595,19 @@ class GameScanner {
               const itemTitle = item.title || item.name || item.displayName || null;
               let persistentKey = null;
               if (isShortcutEntry && !appId) {
-                persistentKey = vault.getPersistentCustomKey(itemTitle, targetCheck || installPath);
+                persistentKey = vault.getPersistentCustomKey(itemTitle, targetCheck || installPath || execName);
                 vault.registerShortcutMapping(safeId, persistentKey, { title: itemTitle, installPath: targetCheck || installPath });
                 if (rawId) vault.registerShortcutMapping(rawId, persistentKey, { title: itemTitle, installPath: targetCheck || installPath });
               }
 
               let currentThumbnail = null;
               const clmCandidates = [
+                isCustom ? ownCustomImgPath : null,
                 targetImagePath,
                 targetImagePath ? targetImagePath.replace(/\.png$/i, '_v2.png') : null,
                 targetImagePath ? targetImagePath.replace(/\.png$/i, '.jpg') : null,
-                isCustom ? path.join(path.dirname(provDir), 'CustomLibraryManagement', 'images', `${vault.sanitizeIdentifier(rawId)}.png`) : null,
-                isCustom ? path.join(path.dirname(provDir), 'CustomLibraryManagement', 'images', `${vault.sanitizeIdentifier(rawId)}_v2.png`) : null
+                isCustom ? path.join(clmImagesRoot, `${vault.sanitizeIdentifier(rawId)}.png`) : null,
+                isCustom ? path.join(clmImagesRoot, `${vault.sanitizeIdentifier(rawId)}_v2.png`) : null
               ].filter(Boolean);
 
               for (const cand of clmCandidates) {
@@ -622,6 +637,9 @@ class GameScanner {
                 targetImagePath,
                 installPath,
                 executableName: execName,
+                manifestPath: isCustom ? mPath : null,
+                manifestEntryKey: isCustom ? (item._mapKey || rawId) : null,
+                isCustomApp,
                 source: isCustom ? 'custom_manifest' : 'xbox_registry',
                 currentThumbnail
               });

@@ -213,6 +213,22 @@ npm run pack
 
 ## Changelog
 
+### [v1.11.0] - 2026-12-22
+- **Re-Added App Shortcut Artwork Fix:**
+  - Dedicated `xgs-custom-<id>.png` covers are now written into `LocalState\CustomLibraryManagement\images\` and registered safely in `CustomLibraryManagement.manifest` (for both custom Apps and custom Games) when an entry has an empty or default `imagePath`, fixing tiles stuck on the default missing-artwork icon.
+  - Added full detection for newer Xbox PC App processes (`XboxPcAppFeO.exe` alongside `XboxPcApp.exe` and `XboxPcAppCE.exe`) and safe handling of `XboxPcAppFT.exe` so memory caches never overwrite updated manifest image paths.
+  - Queued manifest updates flush automatically when Xbox PC App closes or immediately when clicking **Refresh Xbox App**, while backing up manifests under `%APPDATA%\XboxGridSync\Backups\Manifests\` and preserving every other manifest field untouched.
+  - Fixed custom library scanning so UWP/Store app shortcuts (AUMID `executableName` containing `!`) are no longer skipped as dead paths.
+- **Official Multi-Store 1:1 Square Artwork Sources (Zero API Key):**
+  - Added parallel square artwork lookup across **Xbox Store**, **PlayStation Store**, **Nintendo eShop**, and **IGN** with a 24-hour on-disk search cache, prioritized automatically after SteamGridDB and available under the new **Stores** filter in the Artwork Studio.
+- **Auto-Generated App Icon Tiles (Dark & Color-Tinted):**
+  - Extracts native high-resolution icons from desktop app executables/shortcuts and generates centered 512×512 **Dark** and **Color-Tinted** Xbox-style tiles automatically as a smarter fallback and inside the Artwork Studio under **App Icons**.
+- **Restore Original Cover, Undo All & Sanitized Diagnostics:**
+  - Added **Restore Original** inside the Artwork Studio to revert an individual title back to its backed-up original cover and manifest path.
+  - Added **Undo All Xbox Changes** in **Settings → Vault & Diagnostics** to restore all backed-up original covers, revert modified shortcut manifest paths, and pause Update Shield while keeping your Vault intact.
+  - Added **Export Diagnostic Report** in **Settings → Vault & Diagnostics** to generate a sanitized `.zip` report in `Downloads` (usernames, home paths, and API tokens automatically scrubbed) with system info, manifest summaries, library counts, and recent logs.
+  - Upgraded Artwork Vault writes to atomic `.tmp` rename swaps so interrupted writes never corrupt saved master covers.
+
 ### [v1.10.8] - 2026-12-22
 - **Critical Fix for Xbox App "+" Add-App Scanner, Shortcut Preservation & Re-Added Shortcut Syncing:**
   - Removed all Xbox App manifest/JSON mutations (`CustomLibraryManagement.manifest` and `ExternalAppShortcut\*.json`) and stopped calling `mkdirSync` or writing `.bak`/`.new` files inside `Packages\Microsoft.GamingApp_8wekyb3d8bbwe` — original backups now live safely under `%APPDATA%\XboxGridSync\Backups\`.

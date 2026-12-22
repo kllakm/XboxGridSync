@@ -342,14 +342,43 @@ class VaultManager {
       // Never persist huge base64 coverUrl strings inside metadata.json
       delete meta.coverUrl;
 
-      fs.writeFileSync(coverPngPath, pngBuffer);
-      fs.writeFileSync(coverJpgPath, pngBuffer);
-      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+      const tmpPng = `${coverPngPath}.tmp`;
+      const tmpJpg = `${coverJpgPath}.tmp`;
+      const tmpMeta = `${metaPath}.tmp`;
+      fs.writeFileSync(tmpPng, pngBuffer);
+      fs.renameSync(tmpPng, coverPngPath);
+      fs.writeFileSync(tmpJpg, pngBuffer);
+      fs.renameSync(tmpJpg, coverJpgPath);
+      fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2), 'utf8');
+      fs.renameSync(tmpMeta, metaPath);
       console.log(`[Vault] Stored 1:1 square PNG cover in ${vKey} (${pngBuffer.length} bytes)`);
       return coverPngPath;
     } catch (err) {
       console.error(`[Vault] Failed to save cover:`, err.message);
       throw err;
+    }
+  }
+
+  removeCover(gameIdOrGame) {
+    try {
+      const removed = [];
+      const dir = this.getGameVaultDir(gameIdOrGame);
+      if (dir && fs.existsSync(dir) && dir.startsWith(this.vaultDir)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        removed.push(dir);
+      }
+      const rawId = typeof gameIdOrGame === 'object' ? gameIdOrGame.id : gameIdOrGame;
+      if (rawId) {
+        const rawDir = path.join(this.vaultDir, this.sanitizeIdentifier(rawId));
+        if (rawDir !== dir && fs.existsSync(rawDir)) {
+          fs.rmSync(rawDir, { recursive: true, force: true });
+          removed.push(rawDir);
+        }
+      }
+      return { success: true, removedCount: removed.length };
+    } catch (err) {
+      console.error('[Vault] Error removing cover:', err.message);
+      return { success: false, error: err.message };
     }
   }
 
@@ -423,7 +452,8 @@ class VaultManager {
               installPath: meta.installPath || '',
               executableName: meta.executableName || '',
               shortcutManifestPath: meta.shortcutManifestPath || null,
-              targetImagePath: meta.targetImagePath || null
+              targetImagePath: meta.targetImagePath || null,
+              manifestEntryKey: meta.manifestEntryKey || null
             });
           }
         }
@@ -935,11 +965,13 @@ class VaultManager {
       if (game.originalId) config.removeCustomGame(game.originalId);
     } catch (e) {}
 
-    // 6. Purge Xbox App internal thumbnail ImageCache
+    // 6. Purge Xbox App internal thumbnail ImageCache (always skip SQLite database files)
     if (fs.existsSync(imageCacheDir)) {
       try {
+        const dbPattern = /\.(db|db-wal|db-shm|sqlite|sqlite3|journal|lock)$/i;
         const icFiles = fs.readdirSync(imageCacheDir);
         for (const ic of icFiles) {
+          if (dbPattern.test(ic) || /^imagecache\.db/i.test(ic)) continue;
           try { fs.unlinkSync(path.join(imageCacheDir, ic)); } catch (e) {}
         }
       } catch (e) {}

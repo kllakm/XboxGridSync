@@ -332,6 +332,8 @@ class ControllerNavigationManager {
     if (overrideView && overrideView.style.display !== 'none' && overrideView.style.display !== '') {
       const studioSelector = [
         '#btnBackFromOverride',
+        '#btnRestoreOriginalCover',
+        '#btnDeleteCustomTitle',
         '#btnCancelOverridePage',
         '#btnApplyOverridePage',
         '#btnZoomOut',
@@ -364,10 +366,13 @@ class ControllerNavigationManager {
         '#btnBackToLibrary',
         '#btnSaveSettingsTop',
         '.switch',
+        '#btnRestoreVault',
         '#btnOpenVaultFolder',
         '#btnRestartXboxApp',
         '#btnTestScheduler',
         '#btnOpenTaskSchedulerGui',
+        '#btnExportDiagnostics',
+        '#btnUndoAllChanges',
         '#btnCleanOrphans',
         '#btnCheckUpdates',
         '#btnClearXboxCache',

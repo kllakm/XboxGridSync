@@ -413,7 +413,7 @@
             </div>
             <div class="settings-profile-meta">
               <span class="settings-profile-name">Xbox Grid Sync</span>
-              <span class="version-badge" id="settingsPageVersion">v1.10.8</span>
+              <span class="version-badge" id="settingsPageVersion">v1.11.0</span>
             </div>
           </div>
 
@@ -626,6 +626,39 @@
 
                     <div class="tool-box">
                       <div class="tool-text">
+                        <span class="setting-title">Export Diagnostic Report</span>
+                        <span class="setting-desc">Saves a sanitized .zip report to your Downloads folder with logs,
+                          system details, and library counts (usernames and keys automatically scrubbed).</span>
+                      </div>
+                      <button class="btn btn-secondary" id="btnExportDiagnostics">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                          <polyline points="7 10 12 15 17 10"></polyline>
+                          <line x1="12" y1="15" x2="12" y2="3"></line>
+                        </svg>
+                        <span>Export Report</span>
+                      </button>
+                    </div>
+
+                    <div class="tool-box">
+                      <div class="tool-text">
+                        <span class="setting-title">Undo All Xbox Changes</span>
+                        <span class="setting-desc">Restores all backed-up original Xbox App covers, reverts custom
+                          shortcut image paths, and pauses Update Shield. Your Artwork Vault is kept safe.</span>
+                      </div>
+                      <button class="btn btn-secondary btn-danger-subtle" id="btnUndoAllChanges">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" stroke-linejoin="round">
+                          <polyline points="1 4 1 10 7 10"></polyline>
+                          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+                        </svg>
+                        <span>Undo All Changes</span>
+                      </button>
+                    </div>
+
+                    <div class="tool-box">
+                      <div class="tool-text">
                         <span class="setting-title">Clean Orphaned Vault Folders</span>
                         <span class="setting-desc">Prunes cached artwork folders whose corresponding titles or shortcuts no
                           longer exist in any launcher or Xbox cache.</span>
@@ -686,7 +719,7 @@
                   <div class="setting-row">
                     <div class="setting-label">
                       <span class="setting-title">Check for Updates</span>
-                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.10.8. Queries GitHub releases for
+                      <span class="setting-desc" id="settingsUpdateDesc">Currently on v1.11.0. Queries GitHub releases for
                         the latest versions.</span>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px;">
@@ -769,6 +802,15 @@
           </div>
         </div>
         <div class="override-header-right">
+          <button class="btn btn-secondary" id="btnRestoreOriginalCover" style="display: none;"
+            title="Restore the original Xbox App cover and remove this title's Vault override">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+            <span>Restore Original</span>
+          </button>
           <button class="btn btn-secondary btn-danger-subtle" id="btnDeleteCustomTitle" style="display: none;"
             title="Remove this custom game or shortcut from library">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -859,7 +901,9 @@
               <div class="source-filters-row">
                 <button type="button" class="btn-source-filter active" id="filterSourceAll">All</button>
                 <button type="button" class="btn-source-filter" id="filterSourceSgdb">SteamGridDB</button>
+                <button type="button" class="btn-source-filter" id="filterSourceStores">Stores</button>
                 <button type="button" class="btn-source-filter" id="filterSourceSteam">Steam</button>
+                <button type="button" class="btn-source-filter" id="filterSourceIcons">App Icons</button>
               </div>
             </div>
 

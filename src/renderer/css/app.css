@@ -1993,6 +1993,7 @@ input:checked+.slider:before {
 .source-filters-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -2088,6 +2089,36 @@ input:checked+.slider:before {
   background: rgba(0, 255, 135, 0.18);
   color: #00FF87;
   border: 1px solid rgba(0, 255, 135, 0.3);
+}
+
+.match-source-badge.store-xbox {
+  background: rgba(16, 124, 16, 0.25);
+  color: #52e06f;
+  border: 1px solid rgba(82, 224, 111, 0.35);
+}
+
+.match-source-badge.store-ps {
+  background: rgba(0, 112, 209, 0.22);
+  color: #6ab7ff;
+  border: 1px solid rgba(106, 183, 255, 0.35);
+}
+
+.match-source-badge.store-nintendo {
+  background: rgba(230, 0, 18, 0.22);
+  color: #ff6b74;
+  border: 1px solid rgba(255, 107, 116, 0.35);
+}
+
+.match-source-badge.store-ign {
+  background: rgba(191, 19, 19, 0.22);
+  color: #ff8a65;
+  border: 1px solid rgba(255, 138, 101, 0.35);
+}
+
+.match-source-badge.app-icon {
+  background: rgba(168, 85, 247, 0.2);
+  color: #d8b4fe;
+  border: 1px solid rgba(216, 180, 254, 0.35);
 }
 
 .match-score {

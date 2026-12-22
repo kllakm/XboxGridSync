@@ -4,6 +4,8 @@ const os = require('os');
 const { spawn } = require('child_process');
 const vault = require('./vault');
 
+const XBOX_BACKGROUND_SERVERS = new Set(['xboxpcappft.exe', 'xboxpcappadminserver.exe']);
+
 class XboxAppInjector {
   constructor() {
     this.localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -69,13 +71,53 @@ class XboxAppInjector {
       'CustomLibraryManagement.manifest'
     );
     this.backupsDir = path.join(vault.baseDir, 'Backups');
+    this.manifestBackupsDir = path.join(this.backupsDir, 'Manifests');
+    this.backupIndexPath = path.join(this.backupsDir, 'backup_index.json');
+    this.originalManifestPathsFile = path.join(this.backupsDir, 'original_manifest_paths.json');
+    this.pendingManifestUpdatesPath = path.join(vault.baseDir, 'pending_manifest_updates.json');
     this.lastWriteTime = 0;
+  }
+
+  _extractProcessNames(stdout) {
+    if (!stdout) return [];
+    const names = [];
+    const lines = String(stdout).split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const m = trimmed.match(/^"([^"]+)"/);
+      if (m && m[1]) {
+        names.push(m[1]);
+      }
+    }
+    return names;
+  }
+
+  _isXboxUiProcessName(name) {
+    if (!name) return false;
+    const lower = name.toLowerCase();
+    if (lower === 'xbox.exe') return true;
+    return lower.startsWith('xboxpcapp') && lower.endsWith('.exe') && !XBOX_BACKGROUND_SERVERS.has(lower);
   }
 
   _hasRunningUiProcess(stdout) {
     if (!stdout) return false;
-    const outLower = stdout.toLowerCase();
-    return outLower.includes('xboxpcapp.exe') || outLower.includes('xboxpcappce.exe');
+    const names = this._extractProcessNames(stdout);
+    if (names.length > 0) {
+      return names.some((n) => this._isXboxUiProcessName(n));
+    }
+    // Fallback for plain text output
+    const lower = String(stdout).toLowerCase();
+    return /\bxboxpcapp(?!ft\.exe|adminserver\.exe)[a-z0-9_-]*\.exe\b/i.test(lower) || /\bxbox\.exe\b/i.test(lower);
+  }
+
+  _hasRunningFtProcess(stdout) {
+    if (!stdout) return false;
+    const names = this._extractProcessNames(stdout);
+    if (names.length > 0) {
+      return names.some((n) => n.toLowerCase() === 'xboxpcappft.exe');
+    }
+    return /\bxboxpcappft\.exe\b/i.test(String(stdout));
   }
 
   isXboxAppRunning() {
@@ -102,33 +144,86 @@ class XboxAppInjector {
     });
   }
 
+  isXboxFtRunning() {
+    try {
+      const { spawnSync } = require('child_process');
+      const res = spawnSync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000
+      });
+      return this._hasRunningFtProcess(res.stdout);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  async isXboxFtRunningAsync() {
+    return new Promise((resolve) => {
+      const { execFile } = require('child_process');
+      execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 3000 }, (err, stdout) => {
+        if (err || !stdout) return resolve(false);
+        resolve(this._hasRunningFtProcess(stdout));
+      });
+    });
+  }
+
   getRunningXboxProcesses() {
     try {
       const { spawnSync } = require('child_process');
-      const targets = ['XboxPcApp.exe', 'XboxPcAppCE.exe'];
       const res = spawnSync('tasklist.exe', ['/FO', 'CSV', '/NH'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 3000
       });
       if (!res.stdout) return [];
-      const outLower = res.stdout.toLowerCase();
-      return targets.filter(t => outLower.includes(t.toLowerCase())).map(t => t.replace(/\.exe$/i, ''));
+      const found = new Set();
+      for (const name of this._extractProcessNames(res.stdout)) {
+        if (this._isXboxUiProcessName(name) || name.toLowerCase() === 'xboxpcappft.exe') {
+          found.add(name.replace(/\.exe$/i, ''));
+        }
+      }
+      return Array.from(found);
     } catch (err) {
       return [];
     }
   }
 
+  stopXboxFtProcess() {
+    try {
+      const { spawnSync } = require('child_process');
+      spawnSync('taskkill.exe', ['/F', '/IM', 'XboxPcAppFT.exe'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 4000
+      });
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  async stopXboxFtProcessAsync() {
+    return new Promise((resolve) => {
+      const { execFile } = require('child_process');
+      execFile('taskkill.exe', ['/F', '/IM', 'XboxPcAppFT.exe'], { windowsHide: true, timeout: 4000 }, () => {
+        resolve({ success: true });
+      });
+    });
+  }
+
   terminateXboxProcesses() {
-    console.log('[Injector] Closing Xbox App UI processes...');
+    console.log('[Injector] Closing Xbox App UI & FT processes...');
     try {
       const { spawnSync } = require('child_process');
       spawnSync('taskkill.exe', [
         '/F',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
-        '/IM', 'XboxPcAppCE.exe'
-      ], { stdio: 'ignore', windowsHide: true });
+        '/IM', 'XboxPcAppCE.exe',
+        '/IM', 'XboxPcAppFeO.exe',
+        '/IM', 'XboxPcAppFT.exe'
+      ], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
       return { success: true };
     } catch (err) {
       return { success: false, error: err.message };
@@ -136,15 +231,17 @@ class XboxAppInjector {
   }
 
   async terminateXboxProcessesAsync() {
-    console.log('[Injector] Closing Xbox App UI processes (async)...');
+    console.log('[Injector] Closing Xbox App UI & FT processes (async)...');
     return new Promise((resolve) => {
       const { execFile } = require('child_process');
       execFile('taskkill.exe', [
         '/F',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
-        '/IM', 'XboxPcAppCE.exe'
-      ], { windowsHide: true }, () => {
+        '/IM', 'XboxPcAppCE.exe',
+        '/IM', 'XboxPcAppFeO.exe',
+        '/IM', 'XboxPcAppFT.exe'
+      ], { windowsHide: true, timeout: 5000 }, () => {
         resolve({ success: true });
       });
     });
@@ -153,18 +250,29 @@ class XboxAppInjector {
   async waitForXboxUiExit(timeoutMs = 2500) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const running = await this.isXboxAppRunningAsync();
-      if (!running) return true;
+      const uiRunning = await this.isXboxAppRunningAsync();
+      const ftRunning = await this.isXboxFtRunningAsync();
+      if (!uiRunning && !ftRunning) return true;
       await new Promise(r => setTimeout(r, 150));
     }
     return !(await this.isXboxAppRunningAsync());
+  }
+
+  async waitForXboxFtExit(timeoutMs = 2000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!(await this.isXboxFtRunningAsync())) return true;
+      await new Promise(r => setTimeout(r, 120));
+    }
+    return !(await this.isXboxFtRunningAsync());
   }
 
   async restartXboxApp() {
     console.log('[Injector] Refreshing Xbox PC App UI & artwork cache safely...');
     try {
       await this.terminateXboxProcessesAsync();
-      await this.waitForXboxUiExit(2500);
+      await this.waitForXboxUiExit(3000);
+      await this.flushPendingManifestUpdates();
       await this.clearImageCache({ allowWebViewHttpCache: true });
       await new Promise(r => setTimeout(r, 300));
       spawn('cmd.exe', ['/c', 'start', 'xbox:'], {
@@ -178,11 +286,240 @@ class XboxAppInjector {
     }
   }
 
-  // Only create Xbox Grid Sync's own backup directory — NEVER create folders inside Microsoft.GamingApp_8wekyb3d8bbwe
+  // Create Xbox Grid Sync's own backup directories inside %APPDATA%\XboxGridSync
   ensureDirectories() {
     if (!fs.existsSync(this.backupsDir)) {
       fs.mkdirSync(this.backupsDir, { recursive: true });
     }
+    if (!fs.existsSync(this.manifestBackupsDir)) {
+      fs.mkdirSync(this.manifestBackupsDir, { recursive: true });
+    }
+  }
+
+  _readJsonFile(filePath, fallback) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8').trim().replace(/^\uFEFF/, '');
+        if (raw) return JSON.parse(raw);
+      }
+    } catch (e) {}
+    return fallback;
+  }
+
+  _writeJsonFileAtomic(filePath, data) {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, filePath);
+  }
+
+  getBackupIndex() {
+    return this._readJsonFile(this.backupIndexPath, {});
+  }
+
+  _recordBackupIndex(safeKey, entry) {
+    this.ensureDirectories();
+    const index = this.getBackupIndex();
+    if (!index[safeKey]) {
+      index[safeKey] = entry;
+      this._writeJsonFileAtomic(this.backupIndexPath, index);
+    }
+  }
+
+  getOriginalManifestPaths() {
+    return this._readJsonFile(this.originalManifestPathsFile, {});
+  }
+
+  _recordOriginalManifestPath(manifestPath, entryKey, originalImagePath, meta = {}) {
+    this.ensureDirectories();
+    const map = this.getOriginalManifestPaths();
+    const key = `${manifestPath.toLowerCase()}::${String(entryKey).toLowerCase()}`;
+    if (!map[key]) {
+      map[key] = {
+        manifestPath,
+        entryKey,
+        originalImagePath: originalImagePath !== undefined && originalImagePath !== null ? String(originalImagePath) : '',
+        title: meta.title || null,
+        gameId: meta.gameId || null,
+        savedAt: new Date().toISOString()
+      };
+      this._writeJsonFileAtomic(this.originalManifestPathsFile, map);
+    }
+  }
+
+  getPendingManifestUpdates() {
+    const data = this._readJsonFile(this.pendingManifestUpdatesPath, []);
+    return Array.isArray(data) ? data : [];
+  }
+
+  queuePendingManifestUpdate({ manifestPath, entryKey, imagePath, previousImagePath = null, title = null, gameId = null, isRevert = false }) {
+    if (!manifestPath || !entryKey) return;
+    const queue = this.getPendingManifestUpdates();
+    const normManifest = manifestPath.toLowerCase();
+    const normEntry = String(entryKey).toLowerCase();
+    const filtered = queue.filter(
+      (item) => !(String(item.manifestPath || '').toLowerCase() === normManifest && String(item.entryKey || '').toLowerCase() === normEntry)
+    );
+    filtered.push({
+      manifestPath,
+      entryKey,
+      imagePath: imagePath !== undefined && imagePath !== null ? String(imagePath) : '',
+      previousImagePath: previousImagePath || null,
+      title,
+      gameId,
+      isRevert: !!isRevert,
+      queuedAt: new Date().toISOString()
+    });
+    this._writeJsonFileAtomic(this.pendingManifestUpdatesPath, filtered);
+  }
+
+  _backupManifestFile(manifestPath) {
+    if (!fs.existsSync(manifestPath)) return;
+    this.ensureDirectories();
+    const isApps = manifestPath.toLowerCase().includes(path.join('localstate', 'customlibrarymanagement').toLowerCase());
+    const prefix = isApps ? 'CustomApps' : 'CustomGames';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupFile = path.join(this.manifestBackupsDir, `${prefix}_${stamp}.manifest`);
+    fs.copyFileSync(manifestPath, backupFile);
+
+    // Keep last 10 backups per manifest type
+    try {
+      const files = fs.readdirSync(this.manifestBackupsDir)
+        .filter((f) => f.startsWith(`${prefix}_`) && f.endsWith('.manifest'))
+        .sort()
+        .reverse();
+      for (const oldFile of files.slice(10)) {
+        try { fs.unlinkSync(path.join(this.manifestBackupsDir, oldFile)); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  _findManifestEntryObject(root, entryKey) {
+    if (!root || !root.gameCache) return null;
+    const targetRaw = String(entryKey || '').trim();
+    const targetLower = targetRaw.toLowerCase();
+    const targetNoBraces = targetLower.replace(/[{}]/g, '');
+
+    if (Array.isArray(root.gameCache.games)) {
+      return root.gameCache.games.find((it) => {
+        if (!it || typeof it !== 'object') return false;
+        const idLower = String(it.id || '').toLowerCase().trim();
+        return idLower === targetLower || idLower.replace(/[{}]/g, '') === targetNoBraces;
+      }) || null;
+    }
+
+    if (Array.isArray(root.gameCache)) {
+      return root.gameCache.find((it) => {
+        if (!it || typeof it !== 'object') return false;
+        const idLower = String(it.id || '').toLowerCase().trim();
+        return idLower === targetLower || idLower.replace(/[{}]/g, '') === targetNoBraces;
+      }) || null;
+    }
+
+    if (typeof root.gameCache === 'object') {
+      for (const [k, v] of Object.entries(root.gameCache)) {
+        if (k === 'version' || !v || typeof v !== 'object') continue;
+        const kLower = k.toLowerCase().trim();
+        const idLower = String(v.id || '').toLowerCase().trim();
+        if (
+          kLower === targetLower ||
+          kLower.replace(/[{}]/g, '') === targetNoBraces ||
+          idLower === targetLower ||
+          idLower.replace(/[{}]/g, '') === targetNoBraces
+        ) {
+          return v;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  // Safely flush queued CustomLibraryManagement.manifest imagePath updates.
+  // Strictly refuses to write while any Xbox App UI process is running, and stops XboxPcAppFT.exe first so memory state doesn't overwrite disk.
+  async flushPendingManifestUpdates() {
+    const queue = this.getPendingManifestUpdates();
+    if (queue.length === 0) {
+      return { flushed: 0, deferred: false };
+    }
+
+    if (await this.isXboxAppRunningAsync()) {
+      console.log(`[Injector] Xbox PC App is active — keeping ${queue.length} manifest update(s) queued until exit.`);
+      return { flushed: 0, deferred: true };
+    }
+
+    if (await this.isXboxFtRunningAsync()) {
+      console.log('[Injector] Stopping XboxPcAppFT.exe before updating custom shortcut manifest...');
+      await this.stopXboxFtProcessAsync();
+      await this.waitForXboxFtExit(2000);
+    }
+
+    const byManifest = new Map();
+    for (const item of queue) {
+      if (!item || !item.manifestPath || !item.entryKey) continue;
+      const mPath = item.manifestPath;
+      if (!byManifest.has(mPath)) byManifest.set(mPath, []);
+      byManifest.get(mPath).push(item);
+    }
+
+    let flushed = 0;
+    const remaining = [];
+
+    for (const [manifestPath, updates] of byManifest.entries()) {
+      if (!fs.existsSync(manifestPath)) {
+        continue; // Manifest removed (e.g. app reset)
+      }
+
+      let tmpPath = null;
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf8').trim().replace(/^\uFEFF/, '');
+        if (!raw) {
+          remaining.push(...updates);
+          continue;
+        }
+        const root = JSON.parse(raw);
+        let modified = false;
+
+        for (const u of updates) {
+          const entry = this._findManifestEntryObject(root, u.entryKey);
+          if (!entry) {
+            continue; // Entry no longer in manifest; drop from queue
+          }
+          if (!u.isRevert && !/xgs-custom-/i.test(String(entry.imagePath || ''))) {
+            this._recordOriginalManifestPath(manifestPath, u.entryKey, entry.imagePath, {
+              title: u.title || entry.title,
+              gameId: u.gameId
+            });
+          }
+          if (entry.imagePath !== u.imagePath) {
+            entry.imagePath = u.imagePath;
+            modified = true;
+          }
+          flushed++;
+        }
+
+        if (modified) {
+          this._backupManifestFile(manifestPath);
+          tmpPath = `${manifestPath}.xgstmp`;
+          fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2), 'utf8');
+          fs.renameSync(tmpPath, manifestPath);
+          tmpPath = null;
+          console.log(`[Injector] Safely updated imagePath in ${manifestPath}`);
+        }
+      } catch (err) {
+        console.warn(`[Injector] Failed updating manifest ${manifestPath}:`, err.message);
+        if (tmpPath && fs.existsSync(tmpPath)) {
+          try { fs.unlinkSync(tmpPath); } catch (e) {}
+        }
+        remaining.push(...updates);
+      }
+    }
+
+    this._writeJsonFileAtomic(this.pendingManifestUpdatesPath, remaining);
+    return { flushed, deferred: false, remaining: remaining.length };
   }
 
   // Safely clear loose non-database thumbnail files inside LocalCache\ImageCache
@@ -264,6 +601,11 @@ class XboxAppInjector {
     return cleaned;
   }
 
+  _customImageFileName(rawId) {
+    const alnum = String(rawId || 'app').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'app';
+    return `xgs-custom-${alnum}.png`;
+  }
+
   // Locate an existing shortcut manifest file in ExternalAppShortcut for a game
   findShortcutManifest(game) {
     if (!game || !fs.existsSync(this.externalShortcutDir)) return null;
@@ -272,7 +614,7 @@ class XboxAppInjector {
         return game.shortcutManifestPath;
       }
       const cleanTitle = (game.title || '').toLowerCase().trim();
-      const origId = String(game.originalId || game.id || '').toLowerCase().trim();
+      const origId = String(game.originalId || game.id || '').toLowerCase().trim().replace(/[{}]/g, '');
       const safeId = vault.sanitizeIdentifier(game.id || game.title).toLowerCase();
       const targetInstallPath = (game.installPath || '').toLowerCase().trim().replace(/\\/g, '/');
 
@@ -287,7 +629,7 @@ class XboxAppInjector {
           if (sParsed.isDeleted || sParsed.deleted || sParsed.disabled || sParsed.enabled === false) {
             continue;
           }
-          const pId = String(sParsed.id || '').toLowerCase().trim();
+          const pId = String(sParsed.id || '').toLowerCase().trim().replace(/[{}]/g, '');
           const pTitle = String(sParsed.title || sParsed.name || '').toLowerCase().trim();
           const pTarget = String(sParsed.targetPath || sParsed.installPath || sParsed.executablePath || '').toLowerCase().trim().replace(/\\/g, '/');
 
@@ -300,15 +642,6 @@ class XboxAppInjector {
       }
     } catch (e) {}
     return null;
-  }
-
-  // Never mutate Xbox App manifest/shortcut JSON files — Xbox App owns those files exclusively
-  updateShortcutManifestIcon() {
-    console.log('[Injector] Read-only manifest policy: skipping ExternalAppShortcut JSON mutation.');
-  }
-
-  updateCustomManifestGame() {
-    console.log('[Injector] Read-only manifest policy: skipping CustomLibraryManagement.manifest mutation.');
   }
 
   // Write file with retry logic without busy-wait blocking the main thread
@@ -326,22 +659,23 @@ class XboxAppInjector {
     return false;
   }
 
-  // Find a live shortcut/custom entry across CustomLibraryManagement and ExternalAppShortcut
-  // so re-added shortcuts with brand-new UUIDs after an Xbox App reset are matched automatically.
+  // Find a live shortcut/custom entry across CustomLibraryManagement (Apps & Games) and ExternalAppShortcut
+  // so newly added or re-added shortcuts (even with empty imagePath or new UUIDs) are matched reliably.
   findLiveClmShortcutMatch(game) {
     if (!game) return null;
     const targetTitle = (game.title || '').toLowerCase().trim();
     const targetTitleNorm = targetTitle.replace(/[^a-z0-9]/g, '');
     const targetInstall = (game.installPath || '').toLowerCase().trim().replace(/\\/g, '/');
     const targetExec = (game.executableName || '').toLowerCase().trim();
-    const targetCombined = (targetInstall && targetExec)
+    const targetCombined = (targetInstall && targetExec && !targetExec.includes('!'))
       ? path.join(game.installPath, game.executableName).toLowerCase().replace(/\\/g, '/')
       : targetInstall;
-    const origId = String(game.originalId || '').toLowerCase().trim();
-    const gameId = String(game.id || '').toLowerCase().trim();
+    const origId = String(game.originalId || '').toLowerCase().trim().replace(/[{}]/g, '');
+    const gameId = String(game.id || '').toLowerCase().trim().replace(/[{}]/g, '');
     const safeId = vault.sanitizeIdentifier(game.id || game.title);
+    const entryKeyHint = String(game.manifestEntryKey || '').toLowerCase().trim().replace(/[{}]/g, '');
 
-    // 1. Check CustomLibraryManagement manifests (native LocalState first, then ThirdPartyLibraries)
+    // 1. Check CustomLibraryManagement manifests (Apps under LocalState first, then Games under ThirdPartyLibraries)
     const candidateDirs = [this.altCustomLibraryDir, this.customLibraryDir];
     for (const dir of candidateDirs) {
       const manifestCandidates = [
@@ -359,9 +693,9 @@ class XboxAppInjector {
 
           let entries = [];
           if (Array.isArray(root.gameCache.games)) {
-            entries = root.gameCache.games;
+            entries = root.gameCache.games.map((v) => ({ ...v, _mapKey: v && v.id }));
           } else if (Array.isArray(root.gameCache)) {
-            entries = root.gameCache;
+            entries = root.gameCache.map((v) => ({ ...v, _mapKey: v && v.id }));
           } else if (typeof root.gameCache === 'object') {
             for (const [k, v] of Object.entries(root.gameCache)) {
               if (k === 'version') continue;
@@ -375,47 +709,57 @@ class XboxAppInjector {
                 item.state === 'deleted' || item.state === 'uninstalled' || item.isInstalled === false) {
               continue;
             }
-            const itemRawId = String(item._mapKey || item.id || '').trim();
-            const itemKey = itemRawId.toLowerCase();
+            const entryKey = String(item._mapKey || item.id || '').trim();
+            const itemRawId = String(item.id || item._mapKey || '').trim();
+            const itemKey = entryKey.toLowerCase().replace(/[{}]/g, '');
+            const itemIdNorm = itemRawId.toLowerCase().replace(/[{}]/g, '');
             const itemTitle = (item.title || item.name || item.displayName || '').toLowerCase().trim();
             const itemTitleNorm = itemTitle.replace(/[^a-z0-9]/g, '');
             const itemInstall = (item.installLocation || item.installPath || '').toLowerCase().trim().replace(/\\/g, '/');
             const itemExec = (item.executableName || '').toLowerCase().trim();
-            const itemCombined = (itemInstall && itemExec)
+            const itemCombined = (itemInstall && itemExec && !itemExec.includes('!'))
               ? path.join(item.installLocation || item.installPath, item.executableName).toLowerCase().replace(/\\/g, '/')
               : itemInstall;
 
-            const isMatch = (itemKey && (itemKey === origId || itemKey === gameId || itemKey === safeId || `shortcut_${itemKey}` === gameId)) ||
-                            (targetTitle && itemTitle === targetTitle) ||
-                            (targetTitleNorm && targetTitleNorm.length >= 2 && itemTitleNorm === targetTitleNorm) ||
-                            (targetInstall && itemInstall && (itemInstall === targetInstall || itemCombined === targetInstall || itemInstall === targetCombined || itemCombined === targetCombined));
+            const isIdMatch = (entryKeyHint && (itemKey === entryKeyHint || itemIdNorm === entryKeyHint)) ||
+              (itemKey && (itemKey === origId || itemKey === gameId || itemKey === safeId || `shortcut_${itemKey}` === gameId)) ||
+              (itemIdNorm && (itemIdNorm === origId || itemIdNorm === gameId || `shortcut_${itemIdNorm}` === gameId));
+
+            const isMatch = isIdMatch ||
+              (targetTitle && itemTitle === targetTitle) ||
+              (targetTitleNorm && targetTitleNorm.length >= 2 && itemTitleNorm === targetTitleNorm) ||
+              (targetInstall && itemInstall && (itemInstall === targetInstall || itemCombined === targetInstall || itemInstall === targetCombined || itemCombined === targetCombined)) ||
+              (targetExec && targetExec.includes('!') && itemExec === targetExec);
 
             if (isMatch) {
-              const normalized = this.normalizeXboxImagePath(item.imagePath || item.iconPath, dir);
-              if (normalized) {
-                return { imagePath: normalized, liveId: itemRawId || safeId, manifestDir: dir };
-              }
-              const keyName = vault.sanitizeIdentifier(itemRawId || safeId);
-              const existingCandidates = [
-                path.join(dir, 'images', `${keyName}.png`),
-                path.join(this.clmImagesDir, `${keyName}.png`),
-                path.join(dir, `${keyName}.png`)
-              ];
-              const found = existingCandidates.find(c => fs.existsSync(c));
-              if (found) {
-                return { imagePath: found, liveId: itemRawId || safeId, manifestDir: dir };
-              }
-              const fallbackPath = fs.existsSync(this.clmImagesDir)
-                ? path.join(this.clmImagesDir, `${keyName}.png`)
-                : path.join(dir, `${keyName}.png`);
-              return { imagePath: fallbackPath, liveId: itemRawId || safeId, manifestDir: dir };
+              const currentManifestImagePath = typeof item.imagePath === 'string' ? item.imagePath : (typeof item.iconPath === 'string' ? item.iconPath : '');
+              const previousImagePath = this.normalizeXboxImagePath(currentManifestImagePath, dir);
+              const dedicatedName = this._customImageFileName(itemRawId || entryKey || safeId);
+              const dedicatedPath = path.join(this.clmImagesDir, dedicatedName);
+
+              // Check if manifest already points at our dedicated xgs-custom-* cover
+              const alreadyPointsToOwn = previousImagePath && /^xgs-custom-/i.test(path.basename(previousImagePath));
+              const imagePath = alreadyPointsToOwn ? previousImagePath : dedicatedPath;
+              const needsManifestUpdate = !alreadyPointsToOwn || !currentManifestImagePath;
+
+              return {
+                imagePath,
+                previousImagePath,
+                liveId: itemRawId || entryKey || safeId,
+                entryKey: entryKey || itemRawId,
+                manifestDir: dir,
+                manifestPath: mPath,
+                currentManifestImagePath,
+                needsManifestUpdate,
+                isClmManifest: true
+              };
             }
           }
         } catch (e) {}
       }
     }
 
-    // 2. Check ExternalAppShortcut manifests
+    // 2. Check ExternalAppShortcut manifests (read-only lookup)
     const shortcutManifest = this.findShortcutManifest(game);
     if (shortcutManifest && fs.existsSync(shortcutManifest)) {
       try {
@@ -424,13 +768,29 @@ class XboxAppInjector {
         const sId = String(sParsed.id || path.parse(shortcutManifest).name).trim();
         const normalized = this.normalizeXboxImagePath(sParsed.iconPath || sParsed.imagePath, this.externalShortcutDir);
         if (normalized) {
-          return { imagePath: normalized, liveId: sId, manifestDir: this.externalShortcutDir };
+          return {
+            imagePath: normalized,
+            previousImagePath: normalized,
+            liveId: sId,
+            entryKey: sId,
+            manifestDir: this.externalShortcutDir,
+            manifestPath: null,
+            currentManifestImagePath: sParsed.iconPath || sParsed.imagePath || '',
+            needsManifestUpdate: false,
+            isClmManifest: false
+          };
         }
         const safeShortcutId = vault.sanitizeIdentifier(`shortcut_${sId}`);
         return {
           imagePath: path.join(this.externalShortcutDir, `${safeShortcutId}.png`),
+          previousImagePath: null,
           liveId: sId,
-          manifestDir: this.externalShortcutDir
+          entryKey: sId,
+          manifestDir: this.externalShortcutDir,
+          manifestPath: null,
+          currentManifestImagePath: '',
+          needsManifestUpdate: false,
+          isClmManifest: false
         };
       } catch (e) {}
     }
@@ -458,8 +818,6 @@ class XboxAppInjector {
                                cachedTarget.includes('CustomLibraryManagement') ||
                                cachedTarget.includes('ExternalAppShortcut');
 
-    // Always resolve custom/shortcut apps against live Xbox App manifests FIRST
-    // so re-added shortcuts with brand-new UUIDs after an Xbox App reset are updated immediately.
     if (isCustomOrShortcut) {
       const activeClmPath = this.resolveClmActiveThumbnailPath(game);
       if (activeClmPath) {
@@ -474,7 +832,7 @@ class XboxAppInjector {
       }
       if (isCustomOrShortcut) {
         return path.join(
-          game.source === 'xbox_shortcut' || launcher === 'shortcut' ? this.externalShortcutDir : this.customLibraryDir,
+          game.source === 'xbox_shortcut' || launcher === 'shortcut' ? this.externalShortcutDir : this.clmImagesDir,
           `${safeId}.png`
         );
       }
@@ -507,7 +865,9 @@ class XboxAppInjector {
     return path.join(this.customLibraryDir, `${safeId}.png`);
   }
 
-  // Inject a single game cover from Vault into Xbox App WITHOUT touching any manifest, JSON, .bak, or .new files inside the Xbox package
+  // Inject a single game cover from Vault into Xbox App.
+  // For custom shortcut entries in CustomLibraryManagement, writes dedicated xgs-custom-<id>.png
+  // and safely updates entry.imagePath (immediately if Xbox App is closed, or queued until exit/refresh).
   injectGame(game, options = {}) {
     const { skipCacheClear = false } = options;
     if (!vault.hasCover(game)) {
@@ -533,9 +893,14 @@ class XboxAppInjector {
     const targetImagePath = liveMatch ? liveMatch.imagePath : this.resolveTargetImagePath(game);
     const targetDir = path.dirname(targetImagePath);
 
-    // Never create directories inside Microsoft.GamingApp_8wekyb3d8bbwe
+    // Allow creating ONLY LocalState\CustomLibraryManagement\images when its parent exists
     if (!fs.existsSync(targetDir)) {
-      throw new Error(`Xbox App target directory does not exist yet: ${targetDir}`);
+      const isClmImagesDir = path.resolve(targetDir).toLowerCase() === path.resolve(this.clmImagesDir).toLowerCase();
+      if (isClmImagesDir && fs.existsSync(this.altCustomLibraryDir)) {
+        fs.mkdirSync(this.clmImagesDir, { recursive: true });
+      } else {
+        throw new Error(`Xbox App target directory does not exist yet: ${targetDir}`);
+      }
     }
 
     // Prepare JPEG buffer variant only if target or existing sibling is a JPEG
@@ -574,18 +939,32 @@ class XboxAppInjector {
       }
     }
 
-    // 1. Store backup inside %APPDATA%\XboxGridSync\Backups (NEVER litter .bak files inside Xbox App folders)
-    const backupPath = path.join(this.backupsDir, `${vault.sanitizeIdentifier(game.id)}.bak`);
-    if (!fs.existsSync(backupPath) && fs.existsSync(targetImagePath)) {
+    // 1. Store original backup inside %APPDATA%\XboxGridSync\Backups (never litter .bak files inside Xbox App folders)
+    const safeKey = vault.sanitizeIdentifier(game.vaultKey || game.id || game.title);
+    const backupPath = path.join(this.backupsDir, `${safeKey}.bak`);
+    const backupSource = (liveMatch && liveMatch.previousImagePath && fs.existsSync(liveMatch.previousImagePath))
+      ? liveMatch.previousImagePath
+      : (fs.existsSync(targetImagePath) ? targetImagePath : null);
+
+    if (!fs.existsSync(backupPath) && backupSource) {
       try {
-        fs.copyFileSync(targetImagePath, backupPath);
+        fs.copyFileSync(backupSource, backupPath);
+        this._recordBackupIndex(safeKey, {
+          gameId: game.id,
+          vaultKey: game.vaultKey || safeKey,
+          title: game.title,
+          launcher: game.launcher,
+          originalTargetPath: backupSource,
+          backupFile: backupPath,
+          savedAt: new Date().toISOString()
+        });
         console.log(`[Injector] Backed up original artwork to ${backupPath}`);
       } catch (e) {
         console.warn('[Injector] Could not create backup in AppData:', e.message);
       }
     }
 
-    // 2. Write ONLY the primary target image (plus _v2.png / .jpg ONLY if those files already exist)
+    // 2. Write primary target image (plus _v2.png / .jpg ONLY if those files already exist)
     const now = new Date();
     try {
       this.writeFileWithRetry(targetImagePath, targetIsJpg ? jpgBuffer : coverBuffer);
@@ -603,6 +982,22 @@ class XboxAppInjector {
         this.writeFileWithRetry(pngPath, coverBuffer);
         fs.utimesSync(pngPath, now, now);
       }
+
+      // If a custom shortcut previously pointed to an existing PNG/JPG inside CustomLibraryManagement, update it in place too
+      if (
+        liveMatch &&
+        liveMatch.isClmManifest &&
+        liveMatch.previousImagePath &&
+        liveMatch.previousImagePath.toLowerCase() !== targetImagePath.toLowerCase() &&
+        liveMatch.previousImagePath.toLowerCase().includes('customlibrarymanagement') &&
+        fs.existsSync(liveMatch.previousImagePath)
+      ) {
+        const prevIsJpg = /\.(jpg|jpeg)$/i.test(liveMatch.previousImagePath);
+        try {
+          this.writeFileWithRetry(liveMatch.previousImagePath, prevIsJpg ? jpgBuffer : coverBuffer);
+          fs.utimesSync(liveMatch.previousImagePath, now, now);
+        } catch (e) {}
+      }
     } catch (writeErr) {
       if (this.isXboxAppRunning()) {
         throw new Error('Artwork file is currently locked by Xbox PC App. Click "Refresh Xbox App" to apply.');
@@ -610,25 +1005,23 @@ class XboxAppInjector {
       throw writeErr;
     }
 
-    // 3. For custom/shortcut apps ONLY: update mirror inside LocalState\CustomLibraryManagement\images if it already exists
-    if (isCustomOrShortcut && fs.existsSync(this.clmImagesDir)) {
-      const mirrorRawId = (liveMatch && liveMatch.liveId) || game.originalId;
-      if (mirrorRawId) {
-        const safeMirrorId = vault.sanitizeIdentifier(mirrorRawId);
-        const mirrorPng = path.join(this.clmImagesDir, `${safeMirrorId}.png`);
-        if (mirrorPng.toLowerCase() !== targetImagePath.toLowerCase()) {
-          try {
-            this.writeFileWithRetry(mirrorPng, coverBuffer);
-            fs.utimesSync(mirrorPng, now, now);
-          } catch (e) {}
-        }
-        const mirrorV2 = path.join(this.clmImagesDir, `${safeMirrorId}_v2.png`);
-        if (fs.existsSync(mirrorV2) && mirrorV2.toLowerCase() !== targetImagePath.toLowerCase()) {
-          try {
-            this.writeFileWithRetry(mirrorV2, coverBuffer);
-            fs.utimesSync(mirrorV2, now, now);
-          } catch (e) {}
-        }
+    // 3. Queue/apply CustomLibraryManagement.manifest imagePath update when needed (for empty or non-custom imagePath)
+    let manifestUpdatePending = false;
+    if (liveMatch && liveMatch.isClmManifest && liveMatch.manifestPath && liveMatch.needsManifestUpdate) {
+      this.queuePendingManifestUpdate({
+        manifestPath: liveMatch.manifestPath,
+        entryKey: liveMatch.entryKey,
+        imagePath: targetImagePath,
+        previousImagePath: liveMatch.previousImagePath,
+        title: game.title,
+        gameId: game.id
+      });
+
+      if (!this.isXboxAppRunning()) {
+        // Apply asynchronously in background-safe manner or trigger immediately when caller awaits
+        this._flushPendingSyncIfClosed();
+      } else {
+        manifestUpdatePending = true;
       }
     }
 
@@ -637,13 +1030,74 @@ class XboxAppInjector {
       this.clearImageCache().catch(() => {});
     }
 
-    console.log(`[Injector] Successfully injected artwork for "${game.title}" -> ${targetImagePath}`);
+    console.log(`[Injector] Successfully injected artwork for "${game.title}" -> ${targetImagePath}${manifestUpdatePending ? ' (manifest update queued until Xbox App closes/refreshes)' : ''}`);
     return {
       success: true,
       injectedPath: targetImagePath,
       gameId: game.id,
-      title: game.title
+      title: game.title,
+      manifestUpdatePending
     };
+  }
+
+  _flushPendingSyncIfClosed() {
+    if (this.isXboxAppRunning()) return;
+    if (this.isXboxFtRunning()) {
+      this.stopXboxFtProcess();
+    }
+    const queue = this.getPendingManifestUpdates();
+    if (queue.length === 0) return;
+
+    const byManifest = new Map();
+    for (const item of queue) {
+      if (!item || !item.manifestPath || !item.entryKey) continue;
+      if (!byManifest.has(item.manifestPath)) byManifest.set(item.manifestPath, []);
+      byManifest.get(item.manifestPath).push(item);
+    }
+
+    const remaining = [];
+    for (const [manifestPath, updates] of byManifest.entries()) {
+      if (!fs.existsSync(manifestPath)) continue;
+      let tmpPath = null;
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf8').trim().replace(/^\uFEFF/, '');
+        if (!raw) {
+          remaining.push(...updates);
+          continue;
+        }
+        const root = JSON.parse(raw);
+        let modified = false;
+        for (const u of updates) {
+          const entry = this._findManifestEntryObject(root, u.entryKey);
+          if (!entry) continue;
+          if (!u.isRevert && !/xgs-custom-/i.test(String(entry.imagePath || ''))) {
+            this._recordOriginalManifestPath(manifestPath, u.entryKey, entry.imagePath, {
+              title: u.title || entry.title,
+              gameId: u.gameId
+            });
+          }
+          if (entry.imagePath !== u.imagePath) {
+            entry.imagePath = u.imagePath;
+            modified = true;
+          }
+        }
+        if (modified) {
+          this._backupManifestFile(manifestPath);
+          tmpPath = `${manifestPath}.xgstmp`;
+          fs.writeFileSync(tmpPath, JSON.stringify(root, null, 2), 'utf8');
+          fs.renameSync(tmpPath, manifestPath);
+          tmpPath = null;
+          console.log(`[Injector] Immediately updated imagePath in ${manifestPath}`);
+        }
+      } catch (err) {
+        console.warn(`[Injector] Deferred manifest update for ${manifestPath}:`, err.message);
+        if (tmpPath && fs.existsSync(tmpPath)) {
+          try { fs.unlinkSync(tmpPath); } catch (e) {}
+        }
+        remaining.push(...updates);
+      }
+    }
+    this._writeJsonFileAtomic(this.pendingManifestUpdatesPath, remaining);
   }
 
   // Inject all games that exist in the Vault
@@ -653,6 +1107,7 @@ class XboxAppInjector {
       total: 0,
       succeeded: 0,
       failed: 0,
+      manifestUpdatePending: false,
       errors: []
     };
 
@@ -660,8 +1115,9 @@ class XboxAppInjector {
       if (vault.hasCover(game)) {
         results.total++;
         try {
-          this.injectGame(game, { skipCacheClear: true });
+          const res = this.injectGame(game, { skipCacheClear: true });
           results.succeeded++;
+          if (res.manifestUpdatePending) results.manifestUpdatePending = true;
         } catch (err) {
           results.failed++;
           results.errors.push({ gameId: game.id, title: game.title, error: err.message });
@@ -671,6 +1127,9 @@ class XboxAppInjector {
       }
     }
 
+    if (!(await this.isXboxAppRunningAsync())) {
+      await this.flushPendingManifestUpdates();
+    }
     await this.clearImageCache();
     return results;
   }
@@ -709,7 +1168,6 @@ class XboxAppInjector {
       path.join(provDir, `${provDirName}.json`)
     ].filter(p => fs.existsSync(p));
 
-    // If Xbox App has no manifest on disk for this provider, allow restore as safe fallback
     if (manifestCandidates.length === 0) return true;
 
     const candidateIds = new Set();
@@ -738,7 +1196,7 @@ class XboxAppInjector {
     return false;
   }
 
-  // Restore games from Vault directory entries (surgical when onlyMissing=true, handles re-added shortcuts & overwritten covers)
+  // Restore games from Vault directory entries (surgical when onlyMissing=true, handles re-added shortcuts & empty imagePaths)
   async restoreAllFromVault(options = {}) {
     const { onlyMissing = false } = (typeof options === 'object' && options !== null) ? options : {};
     this.ensureDirectories();
@@ -747,6 +1205,7 @@ class XboxAppInjector {
     const entries = vault.getAllVaultEntries();
     console.log(`[Injector] Checking ${entries.length} Vault entries for Xbox App restore (onlyMissing=${onlyMissing})...`);
     let restored = 0;
+    let manifestUpdatePending = false;
 
     for (const entry of entries) {
       try {
@@ -761,6 +1220,7 @@ class XboxAppInjector {
             installPath: entry.installPath || '',
             executableName: entry.executableName || '',
             shortcutManifestPath: entry.shortcutManifestPath || null,
+            manifestEntryKey: entry.manifestEntryKey || null,
             targetImagePath: entry.targetImagePath || null
           };
 
@@ -769,12 +1229,17 @@ class XboxAppInjector {
             continue;
           }
 
-          const expectedPath = this.resolveTargetImagePath(gameStub);
-          if (!expectedPath || !fs.existsSync(path.dirname(expectedPath))) {
+          const liveMatch = this.findLiveClmShortcutMatch(gameStub);
+          const expectedPath = liveMatch ? liveMatch.imagePath : this.resolveTargetImagePath(gameStub);
+          if (!expectedPath) continue;
+
+          const parentDir = path.dirname(expectedPath);
+          const isClmImagesDir = path.resolve(parentDir).toLowerCase() === path.resolve(this.clmImagesDir).toLowerCase();
+          if (!fs.existsSync(parentDir) && !(isClmImagesDir && fs.existsSync(this.altCustomLibraryDir))) {
             continue;
           }
 
-          if (onlyMissing) {
+          if (onlyMissing && !(liveMatch && liveMatch.needsManifestUpdate)) {
             try {
               if (fs.existsSync(expectedPath)) {
                 const diskStat = fs.statSync(expectedPath);
@@ -788,7 +1253,8 @@ class XboxAppInjector {
             } catch (e) {}
           }
 
-          this.injectGame(gameStub, { skipCacheClear: true });
+          const res = this.injectGame(gameStub, { skipCacheClear: true });
+          if (res.manifestUpdatePending) manifestUpdatePending = true;
           restored++;
         }
       } catch (err) {
@@ -797,11 +1263,197 @@ class XboxAppInjector {
       await new Promise(r => setImmediate(r));
     }
 
+    if (!(await this.isXboxAppRunningAsync())) {
+      await this.flushPendingManifestUpdates();
+    }
     if (restored > 0) {
       await this.clearImageCache();
     }
     console.log(`[Injector] Restored ${restored}/${entries.length} covers.`);
-    return { total: entries.length, restored };
+    return { total: entries.length, restored, manifestUpdatePending };
+  }
+
+  // Check whether an original cover backup (or Vault entry) exists for a game
+  hasOriginalBackup(game) {
+    if (!game) return false;
+    const candidates = [
+      game.vaultKey,
+      game.id,
+      game.originalId,
+      vault.resolveVaultKey(game)
+    ].filter(Boolean).map((c) => vault.sanitizeIdentifier(c));
+
+    for (const key of candidates) {
+      if (fs.existsSync(path.join(this.backupsDir, `${key}.bak`))) {
+        return true;
+      }
+    }
+
+    const origManifests = this.getOriginalManifestPaths();
+    const liveMatch = this.findLiveClmShortcutMatch(game);
+    if (liveMatch && liveMatch.manifestPath && liveMatch.entryKey) {
+      const mKey = `${liveMatch.manifestPath.toLowerCase()}::${String(liveMatch.entryKey).toLowerCase()}`;
+      if (origManifests[mKey]) return true;
+    }
+
+    return vault.hasCover(game);
+  }
+
+  // Restore a single game's original Xbox App cover & revert manifest imagePath if changed
+  async restoreOriginalCover(game) {
+    if (!game) return { success: false, error: 'No game specified' };
+
+    const candidates = [
+      game.vaultKey,
+      vault.resolveVaultKey(game),
+      game.id,
+      game.originalId
+    ].filter(Boolean).map((c) => vault.sanitizeIdentifier(c));
+
+    let restoredBackup = false;
+    const backupIndex = this.getBackupIndex();
+    const liveMatch = this.findLiveClmShortcutMatch(game);
+    const targetPath = this.resolveTargetImagePath(game);
+
+    for (const key of candidates) {
+      const bakPath = path.join(this.backupsDir, `${key}.bak`);
+      if (fs.existsSync(bakPath)) {
+        const destPath = (backupIndex[key] && backupIndex[key].originalTargetPath) || targetPath;
+        if (destPath && fs.existsSync(path.dirname(destPath))) {
+          try {
+            fs.copyFileSync(bakPath, destPath);
+            restoredBackup = true;
+          } catch (e) {
+            console.warn(`[Injector] Could not restore backup for ${game.title}:`, e.message);
+          }
+        }
+        try { fs.unlinkSync(bakPath); } catch (e) {}
+        break;
+      }
+    }
+
+    // Revert manifest imagePath if we previously pointed this shortcut to xgs-custom-*.png
+    let manifestUpdatePending = false;
+    if (liveMatch && liveMatch.manifestPath && liveMatch.entryKey) {
+      const origMap = this.getOriginalManifestPaths();
+      const mapKey = `${liveMatch.manifestPath.toLowerCase()}::${String(liveMatch.entryKey).toLowerCase()}`;
+      if (origMap[mapKey]) {
+        const origImagePath = origMap[mapKey].originalImagePath || '';
+        this.queuePendingManifestUpdate({
+          manifestPath: liveMatch.manifestPath,
+          entryKey: liveMatch.entryKey,
+          imagePath: origImagePath,
+          title: game.title,
+          gameId: game.id,
+          isRevert: true
+        });
+        if (await this.isXboxAppRunningAsync()) {
+          manifestUpdatePending = true;
+        } else {
+          await this.flushPendingManifestUpdates();
+        }
+        delete origMap[mapKey];
+        this._writeJsonFileAtomic(this.originalManifestPathsFile, origMap);
+      }
+
+      // Remove our xgs-custom-*.png file if it exists
+      if (liveMatch.imagePath && /^xgs-custom-/i.test(path.basename(liveMatch.imagePath)) && fs.existsSync(liveMatch.imagePath)) {
+        try { fs.unlinkSync(liveMatch.imagePath); } catch (e) {}
+      }
+    }
+
+    // Remove Vault entry so Update Shield won't re-inject it
+    if (typeof vault.removeCover === 'function') {
+      vault.removeCover(game);
+    }
+
+    await this.clearImageCache();
+    return { success: true, restoredBackup, manifestUpdatePending };
+  }
+
+  // Global "Undo Everything": restore all original Xbox App covers, revert manifest imagePaths, and disable Update Shield (preserves Vault)
+  async undoAllXboxChanges() {
+    let restoredCovers = 0;
+    let revertedManifests = 0;
+    let manifestUpdatePending = false;
+
+    // 1. Disable watcher, scheduler, and auto-restore in config
+    try {
+      const config = require('./config');
+      const watcher = require('./watcher');
+      const scheduler = require('./scheduler');
+      watcher.stop();
+      try { scheduler.unregister(); } catch (e) {}
+      config.set({
+        autoRestore: false,
+        watchEnabled: false,
+        taskSchedulerEnabled: false
+      });
+    } catch (e) {}
+
+    // 2. Restore all recorded .bak files back to their original Xbox App paths
+    const backupIndex = this.getBackupIndex();
+    for (const [key, info] of Object.entries(backupIndex)) {
+      if (!info || !info.backupFile || !info.originalTargetPath) continue;
+      if (fs.existsSync(info.backupFile) && fs.existsSync(path.dirname(info.originalTargetPath))) {
+        try {
+          fs.copyFileSync(info.backupFile, info.originalTargetPath);
+          restoredCovers++;
+        } catch (e) {
+          console.warn(`[Injector] Undo failed restoring ${info.originalTargetPath}:`, e.message);
+        }
+      }
+    }
+
+    // 3. Revert all recorded manifest imagePaths
+    const origMap = this.getOriginalManifestPaths();
+    const origEntries = Object.values(origMap);
+    for (const item of origEntries) {
+      if (!item || !item.manifestPath || !item.entryKey) continue;
+      this.queuePendingManifestUpdate({
+        manifestPath: item.manifestPath,
+        entryKey: item.entryKey,
+        imagePath: item.originalImagePath || '',
+        title: item.title,
+        gameId: item.gameId,
+        isRevert: true
+      });
+      revertedManifests++;
+    }
+
+    if (origEntries.length > 0) {
+      if (await this.isXboxAppRunningAsync()) {
+        manifestUpdatePending = true;
+      } else {
+        await this.flushPendingManifestUpdates();
+      }
+    }
+
+    // 4. Delete xgs-custom-*.png files created by Xbox Grid Sync inside CustomLibraryManagement\images
+    if (fs.existsSync(this.clmImagesDir)) {
+      try {
+        const files = fs.readdirSync(this.clmImagesDir);
+        for (const f of files) {
+          if (/^xgs-custom-/i.test(f)) {
+            try { fs.unlinkSync(path.join(this.clmImagesDir, f)); } catch (e) {}
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 5. Clear backup tracking files (Vault remains intact)
+    if (!manifestUpdatePending) {
+      this._writeJsonFileAtomic(this.originalManifestPathsFile, {});
+    }
+
+    await this.clearImageCache();
+    console.log(`[Injector] Undo complete: ${restoredCovers} covers restored, ${revertedManifests} manifest entries reverted (pending=${manifestUpdatePending}).`);
+    return {
+      success: true,
+      restoredCovers,
+      revertedManifests,
+      manifestUpdatePending
+    };
   }
 }
 

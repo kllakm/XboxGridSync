@@ -1,7 +1,7 @@
 {
   "name": "xboxgridsync",
   "productName": "Xbox Grid Sync",
-  "version": "1.10.8",
+  "version": "1.11.0",
   "description": "XboxGridSync",
   "main": "src/main/index.js",
   "author": "Antigravity",

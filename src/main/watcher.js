@@ -25,19 +25,7 @@ class BackgroundWatcher {
   }
 
   isXboxAppRunning() {
-    try {
-      const { spawnSync } = require('child_process');
-      const res = spawnSync('tasklist', ['/FO', 'CSV', '/NH'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 3000
-      });
-      if (!res.stdout) return false;
-      const outLower = res.stdout.toLowerCase();
-      return outLower.includes('xboxpcapp.exe') || outLower.includes('xboxpcappce.exe');
-    } catch (err) {
-      return false;
-    }
+    return injector.isXboxAppRunning();
   }
 
   scheduleDeferredRestore(reason = 'deferred_restore') {
@@ -128,7 +116,12 @@ class BackgroundWatcher {
     this.isRestoring = true;
 
     try {
-      // 1. Verify if ANY active vaulted covers are missing or overwritten (size mismatch) on disk
+      // 0. Flush any queued CustomLibraryManagement.manifest imagePath updates while Xbox App is closed
+      if (typeof injector.flushPendingManifestUpdates === 'function') {
+        await injector.flushPendingManifestUpdates();
+      }
+
+      // 1. Verify if ANY active vaulted covers are missing, overwritten (size mismatch), or need manifest imagePath updates
       const entries = vault.getAllVaultEntries();
       if (!entries || entries.length === 0) {
         return { total: 0, restored: 0 };
@@ -140,8 +133,22 @@ class BackgroundWatcher {
           continue;
         }
 
-        const expectedPath = injector.resolveTargetImagePath(entry);
-        if (!expectedPath || !fs.existsSync(path.dirname(expectedPath))) {
+        const liveMatch = typeof injector.findLiveClmShortcutMatch === 'function'
+          ? injector.findLiveClmShortcutMatch(entry)
+          : null;
+        if (liveMatch && liveMatch.needsManifestUpdate) {
+          needsRestoreCount++;
+          continue;
+        }
+
+        const expectedPath = liveMatch ? liveMatch.imagePath : injector.resolveTargetImagePath(entry);
+        if (!expectedPath) {
+          continue;
+        }
+
+        const parentDir = path.dirname(expectedPath);
+        const isClmImagesDir = path.resolve(parentDir).toLowerCase() === path.resolve(injector.clmImagesDir).toLowerCase();
+        if (!fs.existsSync(parentDir) && !(isClmImagesDir && fs.existsSync(injector.altCustomLibraryDir))) {
           continue;
         }
 

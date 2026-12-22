@@ -11,6 +11,10 @@ const watcher = require('./watcher');
 const scheduler = require('./scheduler');
 const tray = require('./tray');
 const updater = require('./updater');
+const diagnostics = require('./diagnostics');
+
+// Capture console logs into a sanitized ring buffer for diagnostic report exports
+diagnostics.initLogCapture();
 
 // 1. Check for CLI headless flags (--restore-silent or --headless)
 const isSilentRestore = process.argv.includes('--restore-silent') || process.argv.includes('--headless');
@@ -334,7 +338,8 @@ ipcMain.handle('art:resolve', async (event, game, options = {}) => {
       gameId: game.id,
       coverUrl,
       source: resolveResult.source,
-      injectedPath: injectResult.injectedPath
+      injectedPath: injectResult.injectedPath,
+      manifestUpdatePending: !!injectResult.manifestUpdatePending
     };
   } catch (err) {
     console.error(`[IPC] Error resolving ${game.title}:`, err.message);
@@ -365,7 +370,8 @@ ipcMain.handle('art:resolveAll', async (event, games, options = {}) => {
         gameId: game.id,
         coverUrl,
         source: resolveResult.source,
-        title: game.title
+        title: game.title,
+        manifestUpdatePending: !!injectResult.manifestUpdatePending
       });
     } catch (err) {
       results.push({
@@ -392,8 +398,16 @@ ipcMain.handle('art:resolveAll', async (event, games, options = {}) => {
   return results;
 });
 
-ipcMain.handle('art:searchAlternatives', async (event, title, appId) => {
-  return await artResolver.searchAlternatives(title, appId);
+ipcMain.handle('art:searchAlternatives', async (event, title, appId, gameMeta = null) => {
+  return await artResolver.searchAlternatives(title, appId, gameMeta);
+});
+
+ipcMain.handle('art:hasOriginalBackup', async (event, game) => {
+  return injector.hasOriginalBackup(game);
+});
+
+ipcMain.handle('art:restoreOriginal', async (event, game) => {
+  return await injector.restoreOriginalCover(game);
 });
 
 ipcMain.handle('art:applyCustomCover', async (event, gameId, dataUrlOrPath, metadata = {}) => {
@@ -433,10 +447,14 @@ ipcMain.handle('art:applyCustomCover', async (event, gameId, dataUrlOrPath, meta
     });
 
     // Inject to Xbox App
-    injector.injectGame(gameObj);
+    const injectResult = injector.injectGame(gameObj);
 
     const coverUrl = vault.getCoverAsDataUrl(gameObj);
-    return { success: true, coverUrl };
+    return {
+      success: true,
+      coverUrl,
+      manifestUpdatePending: !!injectResult.manifestUpdatePending
+    };
   } catch (err) {
     console.error(`[IPC] Error applying custom cover to ${gameId}:`, err.message);
     return { success: false, error: err.message };
@@ -461,6 +479,17 @@ ipcMain.handle('xbox:terminate', async () => {
 
 ipcMain.handle('xbox:restoreVault', async () => {
   return await injector.restoreAllFromVault();
+});
+
+ipcMain.handle('xbox:undoAll', async () => {
+  return await injector.undoAllXboxChanges();
+});
+
+ipcMain.handle('diagnostics:export', async () => {
+  return await diagnostics.exportDiagnosticReport({
+    appVersion: app.getVersion(),
+    isHandheld: isHandheldDevice()
+  });
 });
 
 ipcMain.handle('vault:cleanOrphans', async () => {
