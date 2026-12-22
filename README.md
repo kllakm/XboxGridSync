@@ -213,6 +213,14 @@ npm run pack
 
 ## Changelog
 
+### [v1.10.8] - 2026-12-22
+- **Critical Fix for Xbox App "+" Add-App Scanner, Shortcut Preservation & Re-Added Shortcut Syncing:**
+  - Removed all Xbox App manifest/JSON mutations (`CustomLibraryManagement.manifest` and `ExternalAppShortcut\*.json`) and stopped calling `mkdirSync` or writing `.bak`/`.new` files inside `Packages\Microsoft.GamingApp_8wekyb3d8bbwe` — original backups now live safely under `%APPDATA%\XboxGridSync\Backups\`.
+  - Replaced the recursive `fs.watch` directory handle on `LocalState\ThirdPartyLibraries` in `src/main/watcher.js` with a handle-free 30-second periodic check (plus `XboxPcApp.exe` + `XboxPcAppCE.exe` detection) so Xbox Grid Sync never holds open directory handles inside Xbox App folders.
+  - Updated `clearImageCache()` (and `vault.clearXboxAppCache()`) to always skip SQLite database files (`*.db*`, `*.sqlite*`) even when Xbox App is closed, and stopped `vault.clearXboxAppCache()` from overwriting `CustomLibraryManagement.manifest`.
+  - Stopped dumping Steam/Epic/GOG/EA/Ubi covers into `LocalState\CustomLibraryManagement\images\`; only existing `_v2.png`/`.jpg` siblings and custom/shortcut mirrors are updated.
+  - Made `resolveTargetImagePath()` and `isGameActiveInXboxApp()` live-manifest-first with `msgamecatalog-local://image/...` normalization so re-added shortcuts with brand-new UUIDs after an Xbox App reset are automatically detected and updated, and `watcher.js` / `restoreAllFromVault({ onlyMissing: true })` detect both missing covers and covers overwritten by Xbox App updates (size mismatch).
+
 ### [v1.10.7] - 2026-12-08
 - **Floating Bottom-Right Update Notification Card (FSE & Desktop):**
   - Replaced the top horizontal `#updateBanner` bar (which was obscured behind `.titlebar` in Exclusive Fullscreen mode) with a persistent bottom-right floating notification card matching the Xbox Settings/Toast design (`#1e2023` surface, subtle border, `10px` radius, `z-index: 2500`, and controller HUD clearance).

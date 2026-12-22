@@ -387,9 +387,9 @@ class GameScanner {
               validShortcutIds.add(safeId.toLowerCase());
               validShortcutIds.add(persistentKey.toLowerCase());
 
-              // Ensure targetImagePath is never an .exe file
-              let targetImagePath = parsed.iconPath;
-              if (!targetImagePath || targetImagePath.toLowerCase().endsWith('.exe')) {
+              // Ensure targetImagePath is normalized and never an .exe file
+              let targetImagePath = require('./injector').normalizeXboxImagePath(parsed.iconPath, externalShortcutDir);
+              if (!targetImagePath) {
                 targetImagePath = path.join(externalShortcutDir, `${safeId}.png`);
               }
 
@@ -561,15 +561,16 @@ class GameScanner {
               // Determine exact image path Xbox App uses
               let targetImagePath;
               if (isCustom && item.imagePath) {
-                targetImagePath = item.imagePath;
-              } else if (isCustom) {
+                targetImagePath = require('./injector').normalizeXboxImagePath(item.imagePath, provDir);
+              }
+              if (!targetImagePath && isCustom) {
                 const clmImgCandidate = path.join(provDir, 'images', `${vault.sanitizeIdentifier(rawId)}.png`);
                 if (fs.existsSync(clmImgCandidate)) {
                   targetImagePath = clmImgCandidate;
                 } else {
                   targetImagePath = path.join(provDir, `${vault.sanitizeIdentifier(rawId)}.png`);
                 }
-              } else {
+              } else if (!targetImagePath) {
                 targetImagePath = path.join(provDir, `${rawId.replace(/:/g, '_')}.png`);
               }
 

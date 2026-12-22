@@ -16,7 +16,7 @@ class BackgroundWatcher {
       'ThirdPartyLibraries'
     );
     this.customLibraryDir = path.join(this.targetDir, 'CustomLibraryManagement');
-    this.watcher = null;
+    this.pollTimer = null;
     this.debounceTimer = null;
     this.deferTimer = null;
     this.pendingRestoreReason = null;
@@ -27,12 +27,14 @@ class BackgroundWatcher {
   isXboxAppRunning() {
     try {
       const { spawnSync } = require('child_process');
-      const res = spawnSync('tasklist', ['/FI', 'IMAGENAME eq XboxPcApp.exe', '/NH'], {
+      const res = spawnSync('tasklist', ['/FO', 'CSV', '/NH'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 3000
       });
-      return !!(res.stdout && res.stdout.toLowerCase().includes('xboxpcapp.exe'));
+      if (!res.stdout) return false;
+      const outLower = res.stdout.toLowerCase();
+      return outLower.includes('xboxpcapp.exe') || outLower.includes('xboxpcappce.exe');
     } catch (err) {
       return false;
     }
@@ -70,40 +72,31 @@ class BackgroundWatcher {
     this.onRestoreCallback = cb;
   }
 
+  // Handle-free periodic polling: NEVER holds a recursive fs.watch directory handle inside Microsoft.GamingApp_8wekyb3d8bbwe
   start() {
     const enabled = config.get('watchEnabled');
     if (!enabled) {
-      console.log('[Watcher] File watcher is disabled in config.');
+      console.log('[Watcher] Periodic artwork shield is disabled in config.');
       return;
     }
 
-    try {
-      if (!fs.existsSync(this.targetDir)) {
-        fs.mkdirSync(this.targetDir, { recursive: true });
-      }
+    this.stop(); // ensure clean state
 
-      this.stop(); // ensure clean state
-
-      console.log(`[Watcher] Starting live FileSystemWatcher on: ${this.targetDir}`);
-      this.watcher = fs.watch(this.targetDir, { recursive: true }, (eventType, filename) => {
-        this.handleFileChange(eventType, filename);
-      });
-
-      this.watcher.on('error', (err) => {
-        console.warn('[Watcher] Watcher error:', err.message);
-      });
-    } catch (err) {
-      console.warn('[Watcher] Could not start live file watcher:', err.message);
-    }
+    console.log('[Watcher] Starting handle-free periodic artwork shield (30s interval, zero directory locks).');
+    this.pollTimer = setInterval(() => {
+      if (!config.get('autoRestore')) return;
+      if (this.isRestoring) return;
+      if (injector.lastWriteTime && (Date.now() - injector.lastWriteTime < 8000)) return;
+      if (this.isXboxAppRunning()) return;
+      this.executeSilentRestore('periodic_shield_check');
+    }, 30000);
   }
 
   stop() {
-    if (this.watcher) {
-      try {
-        this.watcher.close();
-      } catch (e) {}
-      this.watcher = null;
-      console.log('[Watcher] File watcher stopped.');
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+      console.log('[Watcher] Periodic artwork shield stopped.');
     }
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -114,33 +107,6 @@ class BackgroundWatcher {
       this.deferTimer = null;
     }
     this.pendingRestoreReason = null;
-  }
-
-  handleFileChange(eventType, filename) {
-    // Ignore if autoRestore is disabled or restore is currently in flight
-    if (!config.get('autoRestore')) return;
-    if (this.isRestoring) return;
-
-    // Ignore temporary files, locks, backups, or log files
-    if (filename && (filename.endsWith('.tmp') || filename.endsWith('.log') || filename.endsWith('.bak') || filename.endsWith('.new') || filename.startsWith('~'))) {
-      return;
-    }
-
-    // Ignore events caused by our own recent writes (cooldown 8s)
-    if (injector.lastWriteTime && (Date.now() - injector.lastWriteTime < 8000)) {
-      return;
-    }
-
-    console.log(`[Watcher] Detected external filesystem event (${eventType}) on: ${filename}`);
-
-    // Debounce to allow package updates / deletions to settle
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-    }
-
-    this.debounceTimer = setTimeout(() => {
-      this.executeSilentRestore('filesystem_event');
-    }, 2500);
   }
 
   async executeSilentRestore(reason = 'unknown') {
@@ -162,38 +128,43 @@ class BackgroundWatcher {
     this.isRestoring = true;
 
     try {
-      // 1. Verify if ANY vault covers are actually missing on disk
+      // 1. Verify if ANY active vaulted covers are missing or overwritten (size mismatch) on disk
       const entries = vault.getAllVaultEntries();
       if (!entries || entries.length === 0) {
         return { total: 0, restored: 0 };
       }
 
-      let missingCount = 0;
+      let needsRestoreCount = 0;
       for (const entry of entries) {
         if (!injector.isGameActiveInXboxApp(entry)) {
           continue;
         }
 
-        let expectedPath = entry.targetImagePath;
-        if (!expectedPath) {
-          expectedPath = injector.resolveTargetImagePath({
-            id: entry.gameId,
-            launcher: entry.launcher,
-            appId: entry.appId
-          });
+        const expectedPath = injector.resolveTargetImagePath(entry);
+        if (!expectedPath || !fs.existsSync(path.dirname(expectedPath))) {
+          continue;
         }
+
         if (!fs.existsSync(expectedPath)) {
-          missingCount++;
+          needsRestoreCount++;
+          continue;
         }
+
+        try {
+          const diskStat = fs.statSync(expectedPath);
+          const vaultStat = entry.coverPath && fs.existsSync(entry.coverPath) ? fs.statSync(entry.coverPath) : null;
+          if (vaultStat && Math.abs(diskStat.size - vaultStat.size) > 64) {
+            needsRestoreCount++;
+          }
+        } catch (e) {}
       }
 
-      if (missingCount === 0) {
-        // No covers are missing; do NOT rewrite and do NOT spam toasts
-        console.log(`[Watcher] Verification complete: All ${entries.length} covers intact. No restore needed.`);
+      if (needsRestoreCount === 0) {
+        // All active covers intact; do NOT rewrite and do NOT spam toasts
         return { total: entries.length, restored: 0 };
       }
 
-      console.log(`[Watcher] Detected ${missingCount} missing covers. Shielding and restoring from Vault...`);
+      console.log(`[Watcher] Detected ${needsRestoreCount} missing or overwritten covers. Shielding and restoring from Vault...`);
       const result = await injector.restoreAllFromVault({ onlyMissing: true });
 
       if (result.restored > 0 && this.onRestoreCallback) {

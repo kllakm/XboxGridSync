@@ -223,20 +223,13 @@ class VaultManager {
     }
 
     // Fallback 4: check if the game has an active targetImagePath or currentThumbnail already on disk!
+    // Read-only check: NEVER create rogue Vault folders without metadata.json during getCoverPath()/hasCover().
     if (typeof gameIdOrGame === 'object') {
       const activeThumbnail = gameIdOrGame.currentThumbnail || gameIdOrGame.targetImagePath;
       if (activeThumbnail && typeof activeThumbnail === 'string' && fs.existsSync(activeThumbnail) && !activeThumbnail.toLowerCase().endsWith('.exe')) {
         try {
           const stats = fs.statSync(activeThumbnail);
           if (stats.size > 500) {
-            // Auto-ingest into Vault under the resolved directory so future lookups find it instantly!
-            try {
-              const buf = fs.readFileSync(activeThumbnail);
-              if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-              fs.writeFileSync(pngPath, buf);
-              fs.writeFileSync(jpgPath, buf);
-              return pngPath;
-            } catch (ingestErr) {}
             return activeThumbnail;
           }
         } catch (e) {}
@@ -425,6 +418,11 @@ class VaultManager {
               title: meta.title || gameId,
               launcher: meta.launcher || 'unknown',
               appId: meta.appId || null,
+              originalId: meta.originalId || null,
+              source: meta.source || null,
+              installPath: meta.installPath || '',
+              executableName: meta.executableName || '',
+              shortcutManifestPath: meta.shortcutManifestPath || null,
               targetImagePath: meta.targetImagePath || null
             });
           }
@@ -744,30 +742,7 @@ class VaultManager {
       } catch (e) {}
     }
 
-    // Reset CustomLibraryManagement manifests in all candidate locations to clean state
-    const cleanManifestJson = JSON.stringify({
-      version: 1,
-      provider: { version: 1, enabled: true },
-      gameCache: {}
-    }, null, 2);
-
-    const clmCandidates = [
-      path.join(customLibDir, 'CustomLibraryManagement.manifest'),
-      path.join(customLibDir, 'CustomLibraryManagement.json'),
-      path.join(altCustomLibDir, 'CustomLibraryManagement.manifest'),
-      path.join(altCustomLibDir, 'CustomLibraryManagement.json'),
-      path.join(roamingThirdPartyDir, 'CustomLibraryManagement', 'CustomLibraryManagement.manifest'),
-      path.join(roamingThirdPartyDir, 'CustomLibraryManagement', 'CustomLibraryManagement.json')
-    ];
-
-    for (const clmPath of clmCandidates) {
-      if (fs.existsSync(clmPath)) {
-        try {
-          fs.writeFileSync(clmPath, cleanManifestJson, 'utf8');
-        } catch (e) {}
-      }
-    }
-
+    // Never overwrite CustomLibraryManagement manifests — Xbox PC App owns those files exclusively.
     // Clean ExternalAppShortcut loose injected images and orphaned/dead shortcuts
     if (fs.existsSync(externalShortcutDir)) {
       try {
@@ -795,11 +770,13 @@ class VaultManager {
       } catch (e) {}
     }
 
-    // Purge Xbox App internal thumbnail ImageCache
+    // Purge loose non-database files inside Xbox App thumbnail ImageCache (always preserve SQLite DBs)
     if (fs.existsSync(imageCacheDir)) {
       try {
+        const dbPattern = /\.(db|db-wal|db-shm|sqlite|sqlite3|journal|lock)$/i;
         const icFiles = fs.readdirSync(imageCacheDir);
         for (const icFile of icFiles) {
+          if (dbPattern.test(icFile) || /^imagecache\.db/i.test(icFile)) continue;
           try {
             fs.unlinkSync(path.join(imageCacheDir, icFile));
             removedFiles++;
