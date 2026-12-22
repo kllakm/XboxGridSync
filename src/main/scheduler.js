@@ -18,14 +18,14 @@ class TaskSchedulerManager {
   getRegisteredTaskName() {
     const { spawnSync } = require('child_process');
     try {
-      const res = spawnSync('schtasks.exe', ['/Query', '/TN', this.taskName], { encoding: 'utf8' });
+      const res = spawnSync('schtasks.exe', ['/Query', '/TN', this.taskName], { encoding: 'utf8', windowsHide: true });
       if (res.status === 0 && (res.stdout.includes(this.taskName) || res.stdout.includes('Xbox Grid Sync'))) {
         return this.taskName;
       }
     } catch (e) {}
 
     try {
-      const resLegacy = spawnSync('schtasks.exe', ['/Query', '/TN', this.legacyTaskName], { encoding: 'utf8' });
+      const resLegacy = spawnSync('schtasks.exe', ['/Query', '/TN', this.legacyTaskName], { encoding: 'utf8', windowsHide: true });
       if (resLegacy.status === 0 && resLegacy.stdout.includes(this.legacyTaskName)) {
         return this.legacyTaskName;
       }
@@ -120,7 +120,7 @@ class TaskSchedulerManager {
 
       // Clean up legacy task if it existed
       try {
-        spawnSync('schtasks.exe', ['/Delete', '/TN', this.legacyTaskName, '/F'], { stdio: 'ignore' });
+        spawnSync('schtasks.exe', ['/Delete', '/TN', this.legacyTaskName, '/F'], { stdio: 'ignore', windowsHide: true });
       } catch (e) {}
 
       // Write XML file using UTF-16LE with BOM
@@ -132,7 +132,7 @@ class TaskSchedulerManager {
 
       // Tier 1: Try direct creation with XML (Event 854 + Logon triggers)
       try {
-        const res = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], { encoding: 'utf8' });
+        const res = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], { encoding: 'utf8', windowsHide: true });
         if (res.status === 0) {
           registered = this.isRegistered();
         }
@@ -144,7 +144,7 @@ class TaskSchedulerManager {
       if (!registered && allowElevation) {
         try {
           const psScript = `Start-Process schtasks.exe -ArgumentList '/Create /TN \"${this.taskName}\" /XML \"${this.tempXmlPath}\" /F' -Verb RunAs -Wait -WindowStyle Hidden`;
-          spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], { stdio: 'ignore', timeout: 15000 });
+          spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], { stdio: 'ignore', timeout: 15000, windowsHide: true });
           registered = this.isRegistered();
         } catch (elevErr) {
           // UAC declined or unavailable
@@ -161,7 +161,7 @@ class TaskSchedulerManager {
             '/TN', this.taskName,
             '/TR', trCommand,
             '/F'
-          ], { encoding: 'utf8' });
+          ], { encoding: 'utf8', windowsHide: true });
           if (hourlyRes.status === 0) {
             registered = this.isRegistered();
           }
@@ -190,15 +190,35 @@ class TaskSchedulerManager {
     }
   }
 
-  unregister() {
+  unregister(options = {}) {
+    const { allowElevation = false } = (typeof options === 'object' && options !== null) ? options : { allowElevation: !!options };
     const { spawnSync } = require('child_process');
     try {
       try {
-        spawnSync('schtasks.exe', ['/Delete', '/TN', this.taskName, '/F'], { stdio: 'ignore' });
+        spawnSync('schtasks.exe', ['/Delete', '/TN', this.taskName, '/F'], { stdio: 'ignore', windowsHide: true });
       } catch (e) {}
       try {
-        spawnSync('schtasks.exe', ['/Delete', '/TN', this.legacyTaskName, '/F'], { stdio: 'ignore' });
+        spawnSync('schtasks.exe', ['/Delete', '/TN', this.legacyTaskName, '/F'], { stdio: 'ignore', windowsHide: true });
       } catch (e) {}
+
+      let existingTask = this.getRegisteredTaskName();
+      if (existingTask && allowElevation) {
+        try {
+          const psScript = `Start-Process schtasks.exe -ArgumentList '/Delete /TN \"${existingTask}\" /F' -Verb RunAs -Wait -WindowStyle Hidden`;
+          spawnSync('powershell.exe', ['-NoProfile', '-Command', psScript], { stdio: 'ignore', timeout: 20000, windowsHide: true });
+        } catch (elevErr) {
+          // UAC declined or unavailable
+        }
+        existingTask = this.getRegisteredTaskName();
+      }
+
+      if (existingTask) {
+        console.warn(`[Scheduler] Task "${existingTask}" is still registered (elevation may be required to delete).`);
+        return {
+          success: false,
+          error: 'Could not remove the scheduled task. Administrator permission (UAC) is required to remove an elevated task.'
+        };
+      }
 
       console.log(`[Scheduler] Successfully deleted Windows Task: "${this.taskName}"`);
       config.set('taskSchedulerEnabled', false);
@@ -221,7 +241,7 @@ class TaskSchedulerManager {
         taskToRun = this.getRegisteredTaskName() || this.taskName;
       }
 
-      const runRes = spawnSync('schtasks.exe', ['/Run', '/TN', taskToRun], { encoding: 'utf8' });
+      const runRes = spawnSync('schtasks.exe', ['/Run', '/TN', taskToRun], { encoding: 'utf8', windowsHide: true });
       if (runRes.status === 0) {
         return {
           success: true,

@@ -7,6 +7,7 @@ window.ModalManager = {
   onOverrideApplyCallback: null,
   rawMatches: [],
   currentSourceFilter: 'all',
+  _isPopulatingSettings: false,
 
   // Interactive 1:1 Square Crop Studio State
   cropState: {
@@ -815,6 +816,35 @@ window.ModalManager = {
     document.getElementById('addGameModal').classList.add('open');
   },
 
+  async saveSettingsFromUi() {
+    const autoRestoreCheck = document.getElementById('settingAutoRestore');
+    const watcherCheck = document.getElementById('settingLiveWatcher');
+    const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
+    const closeToTrayCheck = document.getElementById('settingCloseToTray');
+    const fseDefaultCheck = document.getElementById('settingFseDefault');
+    const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
+
+    const updated = {
+      autoRestore: autoRestoreCheck ? autoRestoreCheck.checked : true,
+      watchEnabled: watcherCheck ? watcherCheck.checked : true,
+      autoSyncNewGames: autoSyncNewCheck ? autoSyncNewCheck.checked : true,
+      closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
+      fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
+      autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : false
+    };
+
+    try {
+      await window.api.setConfig(updated);
+      if (window.updateShieldBadge) window.updateShieldBadge(updated.autoRestore);
+    } catch (err) {
+      console.error('[Settings] Error saving config:', err);
+      if (window.showToast) {
+        window.showToast('Save Failed', err.message || 'Could not save settings.', 'error');
+      }
+    }
+    return updated;
+  },
+
   // 3. Setup Full-App Settings Page
   setupSettingsPage() {
     const autoRestoreCheck = document.getElementById('settingAutoRestore');
@@ -829,49 +859,62 @@ window.ModalManager = {
     const restartXboxBtn = document.getElementById('btnRestartXboxApp');
     const btnBack = document.getElementById('btnBackToLibrary');
     const btnSaveTop = document.getElementById('btnSaveSettingsTop');
+
+    // Immediately persist changes for all non-scheduler switches so closing the app or clicking X never drops edits
+    [
+      autoRestoreCheck,
+      watcherCheck,
+      autoSyncNewCheck,
+      closeToTrayCheck,
+      fseDefaultCheck,
+      autoRefreshXboxCheck
+    ].forEach((input) => {
+      if (!input) return;
+      input.addEventListener('change', async () => {
+        if (this._isPopulatingSettings) return;
+        await this.saveSettingsFromUi();
+      });
+    });
+
     const saveAndClose = async () => {
-      const updated = {
-        autoRestore: autoRestoreCheck ? autoRestoreCheck.checked : true,
-        taskSchedulerEnabled: schedulerCheck ? schedulerCheck.checked : true,
-        watchEnabled: watcherCheck ? watcherCheck.checked : true,
-        autoSyncNewGames: autoSyncNewCheck ? autoSyncNewCheck.checked : true,
-        closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
-        fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
-        autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : false
-      };
-
-      await window.api.setConfig(updated);
-
-      // Only update scheduler during save if the toggle was altered and unhandled; never request UAC on save/close
-      if (this._initialSchedulerEnabled !== undefined && updated.taskSchedulerEnabled !== this._initialSchedulerEnabled) {
-        await window.api.setSchedulerEnabled(updated.taskSchedulerEnabled, false);
-        this._initialSchedulerEnabled = updated.taskSchedulerEnabled;
-      }
-
-      if (window.updateShieldBadge) window.updateShieldBadge(updated.autoRestore);
-
-      window.showToast('Settings Saved', 'Configuration updated successfully.', 'success');
-      this.closeSettingsPage();
+      await this.saveSettingsFromUi();
+      this.closeSettingsPage({ skipSave: true });
     };
 
     // User explicitly toggling the Task Scheduler checkbox directly
     if (schedulerCheck) {
       schedulerCheck.addEventListener('change', async () => {
+        if (this._isPopulatingSettings) return;
         const isEnabled = schedulerCheck.checked;
+        schedulerCheck.disabled = true;
         window.showToast('Task Scheduler', isEnabled ? 'Registering scheduled task...' : 'Removing scheduled task...', 'info');
-        // When user explicitly clicks toggle ON, allow elevation so they can approve Event triggers if prompted
-        const res = await window.api.setSchedulerEnabled(isEnabled, isEnabled);
-        this._initialSchedulerEnabled = isEnabled;
-        if (isEnabled) {
+        try {
+          // Allow elevation on explicit user toggle ON or OFF (needed if the task was created elevated)
+          const res = await window.api.setSchedulerEnabled(isEnabled, true);
           if (res && res.success) {
-            window.showToast('Task Scheduler Enabled', 'Registered "Xbox Grid Sync - Automated Artwork Update Shield".', 'success');
+            this._initialSchedulerEnabled = isEnabled;
+            if (isEnabled) {
+              window.showToast('Task Scheduler Enabled', 'Registered "Xbox Grid Sync - Automated Artwork Update Shield".', 'success');
+            } else {
+              window.showToast('Task Scheduler Disabled', 'Removed background task from Task Scheduler.', 'info');
+            }
           } else {
-            window.showToast('Notice', res?.error || 'Scheduled task active.', 'info');
+            const status = await window.api.getSchedulerStatus();
+            schedulerCheck.checked = !!(status && status.registered);
+            this._initialSchedulerEnabled = !!(status && status.registered);
+            window.showToast('Task Scheduler', (res && res.error) || 'Could not update Windows Task Scheduler.', 'warning');
           }
-        } else {
-          window.showToast('Task Scheduler Disabled', 'Removed background task from Task Scheduler.', 'info');
+        } catch (err) {
+          try {
+            const status = await window.api.getSchedulerStatus();
+            schedulerCheck.checked = !!(status && status.registered);
+            this._initialSchedulerEnabled = !!(status && status.registered);
+          } catch (e) {}
+          window.showToast('Task Scheduler Error', err.message || 'Could not update Windows Task Scheduler.', 'error');
+        } finally {
+          schedulerCheck.disabled = false;
+          await this.refreshSchedulerBadge();
         }
-        await this.refreshSchedulerBadge();
       });
     }
 
@@ -1068,7 +1111,7 @@ window.ModalManager = {
           }
 
           // Return to main library page
-          this.closeSettingsPage();
+          this.closeSettingsPage({ skipSave: true });
           if (window.ControllerNav && window.ControllerNav.focusDefaultElement) {
             window.ControllerNav.focusDefaultElement();
           }
@@ -1279,36 +1322,41 @@ window.ModalManager = {
     const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
 
-    if (autoRestoreCheck) autoRestoreCheck.checked = !!config.autoRestore;
-    if (schedulerCheck) schedulerCheck.checked = scheduler.registered;
-    if (watcherCheck) watcherCheck.checked = !!config.watchEnabled;
-    if (autoSyncNewCheck) autoSyncNewCheck.checked = config.autoSyncNewGames !== false;
-    if (closeToTrayCheck) closeToTrayCheck.checked = !!config.closeToTray;
-
-    const fseDefaultCheck = document.getElementById('settingFseDefault');
-    const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
-    if (autoRefreshXboxCheck) autoRefreshXboxCheck.checked = !!config.autoRefreshXboxApp;
-    const fseDesc = document.getElementById('settingFseDesc');
+    this._isPopulatingSettings = true;
     let isHandheld = false;
     try {
-      if (window.api && window.api.isHandheld) {
-        isHandheld = await window.api.isHandheld();
+      if (autoRestoreCheck) autoRestoreCheck.checked = !!config.autoRestore;
+      if (schedulerCheck) schedulerCheck.checked = scheduler.registered;
+      if (watcherCheck) watcherCheck.checked = !!config.watchEnabled;
+      if (autoSyncNewCheck) autoSyncNewCheck.checked = config.autoSyncNewGames !== false;
+      if (closeToTrayCheck) closeToTrayCheck.checked = !!config.closeToTray;
+
+      const fseDefaultCheck = document.getElementById('settingFseDefault');
+      const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
+      if (autoRefreshXboxCheck) autoRefreshXboxCheck.checked = !!config.autoRefreshXboxApp;
+      const fseDesc = document.getElementById('settingFseDesc');
+      try {
+        if (window.api && window.api.isHandheld) {
+          isHandheld = await window.api.isHandheld();
+        }
+      } catch (e) {}
+
+      if (fseDesc) {
+        if (isHandheld) {
+          fseDesc.innerHTML = 'Automatically start in Exclusive Fullscreen (<strong>🎮 Handheld Gaming PC Detected!</strong>)';
+        } else {
+          fseDesc.textContent = 'Automatically start in Exclusive Fullscreen (ideal for ROG Ally & gaming handhelds)';
+        }
       }
-    } catch (e) {}
 
-    if (fseDesc) {
-      if (isHandheld) {
-        fseDesc.innerHTML = 'Automatically start in Exclusive Fullscreen (<strong>🎮 Handheld Gaming PC Detected!</strong>)';
-      } else {
-        fseDesc.textContent = 'Automatically start in Exclusive Fullscreen (ideal for ROG Ally & gaming handhelds)';
+      if (fseDefaultCheck) {
+        fseDefaultCheck.checked = config.fseDefault !== undefined ? !!config.fseDefault : isHandheld;
       }
-    }
 
-    if (fseDefaultCheck) {
-      fseDefaultCheck.checked = config.fseDefault !== undefined ? !!config.fseDefault : isHandheld;
+      this._initialSchedulerEnabled = scheduler.registered;
+    } finally {
+      this._isPopulatingSettings = false;
     }
-
-    this._initialSchedulerEnabled = scheduler.registered;
 
     await this.refreshSchedulerBadge();
 
@@ -1339,9 +1387,12 @@ window.ModalManager = {
     }
   },
 
-  closeSettingsPage() {
+  closeSettingsPage({ skipSave = false } = {}) {
     const libView = document.getElementById('libraryView');
     const setView = document.getElementById('settingsView');
+    if (!skipSave && setView && setView.style.display !== 'none' && getComputedStyle(setView).display !== 'none') {
+      this.saveSettingsFromUi();
+    }
     this._transitionViews([setView], libView, { addSubview: false });
   },
 

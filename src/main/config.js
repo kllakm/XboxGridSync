@@ -60,15 +60,32 @@ class ConfigManager {
   }
 
   save() {
+    let tmpPath = null;
     try {
       if (!fs.existsSync(this.baseDir)) {
         fs.mkdirSync(this.baseDir, { recursive: true });
       }
-      const tmpPath = `${this.configPath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(this.config, null, 2), 'utf8');
-      fs.renameSync(tmpPath, this.configPath);
+      const payload = JSON.stringify(this.config, null, 2);
+      tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, payload, 'utf8');
+      try {
+        fs.renameSync(tmpPath, this.configPath);
+      } catch (renameErr) {
+        // Fallback direct write if Windows/antivirus briefly locks config.json during atomic rename
+        fs.writeFileSync(this.configPath, payload, 'utf8');
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch (cleanupErr) {}
+      }
+      return true;
     } catch (err) {
       console.error('[Config] Error saving config:', err.message);
+      if (tmpPath) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch (cleanupErr) {}
+      }
+      return false;
     }
   }
 

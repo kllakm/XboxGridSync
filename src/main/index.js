@@ -661,7 +661,7 @@ ipcMain.handle('scheduler:setEnabled', async (event, enabled, allowElevation = f
   if (enabled) {
     return scheduler.register(getPersistentExePath(), { allowElevation });
   } else {
-    return scheduler.unregister();
+    return scheduler.unregister({ allowElevation });
   }
 });
 

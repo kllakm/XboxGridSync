@@ -1127,6 +1127,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.api.onConfigChanged((cfg) => {
       if (typeof cfg.autoRestore !== 'undefined') {
         window.updateShieldBadge(cfg.autoRestore);
+        const autoRestoreCheck = document.getElementById('settingAutoRestore');
+        if (autoRestoreCheck) autoRestoreCheck.checked = !!cfg.autoRestore;
       }
     });
   }
