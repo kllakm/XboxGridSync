@@ -50,20 +50,55 @@ class TaskSchedulerManager {
     };
   }
 
-  generateTaskXml(exePath, args = '--restore-silent') {
-    // Escape XML characters in path and arguments
-    const safeExe = exePath.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-    const safeArgs = args.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  getCurrentUserId() {
+    try {
+      const domain = (process.env.USERDOMAIN || '').trim();
+      const user = (process.env.USERNAME || '').trim();
+      if (domain && user) return `${domain}\\${user}`;
+      if (user) return user;
+      const info = os.userInfo();
+      if (info && info.username) return info.username;
+    } catch (e) {}
+    return '';
+  }
+
+  _escapeXml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  generateTaskXml(exePath, args = '--restore-silent', options = {}) {
+    const { includeEventTrigger = true } = (typeof options === 'object' && options !== null) ? options : {};
+    const trimmedExe = String(exePath || '').replace(/^"+|"+$/g, '');
+    const safeExe = this._escapeXml(trimmedExe);
+    const commandValue = /\s/.test(trimmedExe) ? `&quot;${safeExe}&quot;` : safeExe;
+    const safeArgs = this._escapeXml(args);
+    const safeWorkDir = this._escapeXml(path.dirname(trimmedExe));
+    const currentUser = this.getCurrentUserId();
+    const safeUser = currentUser ? this._escapeXml(currentUser) : '';
+    const userIdTag = safeUser ? `\n      <UserId>${safeUser}</UserId>` : '';
+    const principalUserTag = safeUser ? `\n      <UserId>${safeUser}</UserId>` : '';
+
+    const eventTriggerBlock = includeEventTrigger ? `
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-AppXDeployment-Server/Operational"&gt;&lt;Select Path="Microsoft-Windows-AppXDeployment-Server/Operational"&gt;*[System[(EventID=854)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+      <Delay>PT30S</Delay>
+    </EventTrigger>` : '';
 
     const xml = `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>Xbox Grid Sync automated artwork protection shield against Xbox PC App updates.</Description>
-    <URI>\\${this.taskName}</URI>
+    <URI>\\${this._escapeXml(this.taskName)}</URI>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>
+      <Enabled>true</Enabled>${userIdTag}
       <Delay>PT45S</Delay>
       <Repetition>
         <Interval>PT5M</Interval>
@@ -71,17 +106,12 @@ class TaskSchedulerManager {
       </Repetition>
     </LogonTrigger>
     <LogonTrigger>
-      <Enabled>true</Enabled>
+      <Enabled>true</Enabled>${userIdTag}
       <Delay>PT2M</Delay>
-    </LogonTrigger>
-    <EventTrigger>
-      <Enabled>true</Enabled>
-      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-AppXDeployment-Server/Operational"&gt;&lt;Select Path="Microsoft-Windows-AppXDeployment-Server/Operational"&gt;*[System[(EventID=854)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
-      <Delay>PT30S</Delay>
-    </EventTrigger>
+    </LogonTrigger>${eventTriggerBlock}
   </Triggers>
   <Principals>
-    <Principal id="Author">
+    <Principal id="Author">${principalUserTag}
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -99,7 +129,7 @@ class TaskSchedulerManager {
     </IdleSettings>
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
+    <Hidden>true</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
@@ -107,12 +137,19 @@ class TaskSchedulerManager {
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>${safeExe}</Command>
+      <Command>${commandValue}</Command>
       <Arguments>${safeArgs}</Arguments>
+      <WorkingDirectory>${safeWorkDir}</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>`;
     return xml;
+  }
+
+  _writeTempXml(xml) {
+    const bom = Buffer.from([0xFF, 0xFE]);
+    const xmlBuf = Buffer.from(xml, 'utf16le');
+    fs.writeFileSync(this.tempXmlPath, Buffer.concat([bom, xmlBuf]));
   }
 
   register(exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, options = {}) {
@@ -120,21 +157,19 @@ class TaskSchedulerManager {
     const { spawnSync } = require('child_process');
     try {
       const { exe, args } = this.getExecutionCommand(exePath);
-      const xml = this.generateTaskXml(exe, args);
+      const xmlWithEvents = this.generateTaskXml(exe, args, { includeEventTrigger: true });
 
       // Clean up legacy task if it existed
       try {
         spawnSync('schtasks.exe', ['/Delete', '/TN', this.legacyTaskName, '/F'], { stdio: 'ignore', windowsHide: true });
       } catch (e) {}
 
-      // Write XML file using UTF-16LE with BOM
-      const bom = Buffer.from([0xFF, 0xFE]);
-      const xmlBuf = Buffer.from(xml, 'utf16le');
-      fs.writeFileSync(this.tempXmlPath, Buffer.concat([bom, xmlBuf]));
+      // Write full XML file using UTF-16LE with BOM
+      this._writeTempXml(xmlWithEvents);
 
       let registered = false;
 
-      // Tier 1: Try direct creation with XML (Event 854 + Logon triggers)
+      // Tier 1: Try direct creation with full XML (Event 854 + Logon triggers)
       try {
         const res = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], { encoding: 'utf8', windowsHide: true });
         if (res.status === 0) {
@@ -155,7 +190,21 @@ class TaskSchedulerManager {
         }
       }
 
-      // Tier 3: Standard User Fallback (Every 5 Minutes - 100% works without administrator rights or UAC prompts)
+      // Tier 3: Standard User XML Fallback (Logon 45s + 2m + 5m repeat, battery-safe, quoted path, ZERO UAC)
+      if (!registered) {
+        try {
+          const xmlNoEvents = this.generateTaskXml(exe, args, { includeEventTrigger: false });
+          this._writeTempXml(xmlNoEvents);
+          const xmlRes = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], { encoding: 'utf8', windowsHide: true });
+          if (xmlRes.status === 0) {
+            registered = this.isRegistered();
+          }
+        } catch (xmlFallbackErr) {
+          console.warn('[Scheduler] User-level XML task registration error:', xmlFallbackErr.message);
+        }
+      }
+
+      // Tier 4: Minimal /SC MINUTE /MO 5 fallback only if XML creation fails
       if (!registered) {
         try {
           const trCommand = `"${exe}" ${args}`.trim();
@@ -277,7 +326,11 @@ class TaskSchedulerManager {
       }
 
       const existingXml = qRes.stdout;
-      if (/<Interval>\s*PT5M\s*<\/Interval>/i.test(existingXml)) {
+      const isCurrent =
+        /<Interval>\s*PT5M\s*<\/Interval>/i.test(existingXml) &&
+        /<Delay>\s*PT2M\s*<\/Delay>/i.test(existingXml) &&
+        /<DisallowStartIfOnBatteries>\s*false\s*<\/DisallowStartIfOnBatteries>/i.test(existingXml);
+      if (isCurrent) {
         return { upgraded: false, reason: 'already_current' };
       }
 
@@ -286,16 +339,15 @@ class TaskSchedulerManager {
 
       if (hasEventTrigger) {
         // Try non-elevated Tier 1 XML update only; never downgrade an elevated EventTrigger task
-        const xml = this.generateTaskXml(exe, args);
-        const bom = Buffer.from([0xFF, 0xFE]);
-        fs.writeFileSync(this.tempXmlPath, Buffer.concat([bom, Buffer.from(xml, 'utf16le')]));
+        const xml = this.generateTaskXml(exe, args, { includeEventTrigger: true });
+        this._writeTempXml(xml);
         try {
           const updRes = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], {
             encoding: 'utf8',
             windowsHide: true
           });
           if (updRes.status === 0) {
-            console.log(`[Scheduler] Upgraded "${this.taskName}" repetition interval to PT5M.`);
+            console.log(`[Scheduler] Upgraded "${this.taskName}" to latest PT45S/PT2M/PT5M XML.`);
             return { upgraded: true, mode: 'xml' };
           }
           return { upgraded: false, reason: 'elevated_untouched' };
@@ -304,19 +356,20 @@ class TaskSchedulerManager {
         }
       }
 
-      // Standard user task without EventTrigger: safe to upgrade to every 5 minutes without UAC
-      const trCommand = `"${exe}" ${args}`.trim();
-      const repeatRes = spawnSync('schtasks.exe', [
-        '/Create',
-        '/SC', 'MINUTE',
-        '/MO', '5',
-        '/TN', taskName,
-        '/TR', trCommand,
-        '/F'
-      ], { encoding: 'utf8', windowsHide: true });
-      if (repeatRes.status === 0) {
-        console.log(`[Scheduler] Upgraded "${taskName}" schedule to every 5 minutes.`);
-        return { upgraded: true, mode: 'minute_5' };
+      // Standard user task without EventTrigger: upgrade via battery-safe XML (zero UAC)
+      const xmlNoEvents = this.generateTaskXml(exe, args, { includeEventTrigger: false });
+      this._writeTempXml(xmlNoEvents);
+      try {
+        const xmlRes = spawnSync('schtasks.exe', ['/Create', '/TN', taskName, '/XML', this.tempXmlPath, '/F'], {
+          encoding: 'utf8',
+          windowsHide: true
+        });
+        if (xmlRes.status === 0) {
+          console.log(`[Scheduler] Upgraded "${taskName}" to battery-safe PT45S/PT2M/PT5M XML.`);
+          return { upgraded: true, mode: 'xml_no_events' };
+        }
+      } finally {
+        try { if (fs.existsSync(this.tempXmlPath)) fs.unlinkSync(this.tempXmlPath); } catch (e) {}
       }
       return { upgraded: false, reason: 'update_failed' };
     } catch (err) {

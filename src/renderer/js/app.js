@@ -46,6 +46,24 @@ window.addEventListener('resize', () => {
 window.showToast = function (title, message, type = 'info', options = {}) {
   if (window.updateToastPosition) window.updateToastPosition();
   const container = document.getElementById('toastContainer');
+  if (!container) return;
+
+  // Deduplicate existing toast with the same title
+  const normalizedTitle = String(title || '').trim().toLowerCase();
+  if (normalizedTitle) {
+    Array.from(container.querySelectorAll('.toast')).forEach((existing) => {
+      const existingTitleEl = existing.querySelector('.toast-title');
+      if (existingTitleEl && existingTitleEl.textContent.trim().toLowerCase() === normalizedTitle) {
+        existing.remove();
+      }
+    });
+  }
+
+  // Cap visible stacked toasts at 2
+  while (container.children.length >= 2) {
+    container.removeChild(container.firstElementChild);
+  }
+
   const toast = document.createElement('div');
   toast.className = `toast ${type}`;
 
@@ -135,14 +153,17 @@ window.maybeShowXboxRefreshToast = async function (title, message, options = {})
   } catch (e) {}
 
   if (autoRefresh) {
-    window.showToast(title, `${message} Refreshing Xbox PC App UI...`, 'info');
     try {
       const res = await window.api.restartXboxApp();
-      window.showToast(
-        res && res.success ? 'Xbox App Refreshed' : 'Refresh Warning',
-        (res && (res.message || res.error)) || 'Xbox PC App refreshed safely.',
-        res && res.success ? 'success' : 'warning'
-      );
+      if (res && res.success) {
+        window.showToast(title, `${message} Xbox PC App refreshed.`, 'success');
+      } else {
+        window.showToast(
+          title,
+          `${message} ${(res && (res.error || res.message)) || 'Could not auto-refresh Xbox PC App.'}`,
+          'warning'
+        );
+      }
     } catch (err) {
       window.showToast('Refresh Error', err.message, 'error');
     }
@@ -284,7 +305,8 @@ setInterval(updateFseClock, 15000);
 // ============================================================================
 // Library Loading & Rendering
 // ============================================================================
-window.rescanLibrary = async function () {
+window.rescanLibrary = async function (options = {}) {
+  const silent = !!(options && options.silent);
   const summaryEl = document.getElementById('gamesCountSummary');
   const loadingIndicator = document.getElementById('gamesLoadingIndicator');
   const emptyState = document.getElementById('emptyState');
@@ -298,7 +320,9 @@ window.rescanLibrary = async function () {
     if (loadingIndicator) loadingIndicator.style.display = 'flex';
     if (emptyState) emptyState.style.display = 'none';
   }
-  window.showToast('Rescanning Library', 'Checking local launchers and Xbox App cache...', 'info');
+  if (!silent) {
+    window.showToast('Rescanning Library', 'Checking local launchers and Xbox App cache...', 'info');
+  }
 
   try {
     const minDelay = new Promise(resolve => setTimeout(resolve, 2000));
@@ -532,7 +556,6 @@ async function syncSingleGame(game) {
     window.showToast('Demo Preview', `"${game.title}" is a virtual demo entry — no system files were modified.`, 'success');
     return;
   }
-  window.showToast('Syncing Artwork', `Pushing thumbnail for "${game.title}" to Xbox App...`, 'info');
   try {
     const res = await window.api.resolveArtwork(game);
     if (res.success) {
@@ -560,8 +583,6 @@ async function syncAllGames() {
 
   if (btnSync) { btnSync.disabled = true; btnSync.classList.add('is-syncing'); }
   if (fseSync) { fseSync.disabled = true; fseSync.classList.add('is-syncing'); }
-
-  window.showToast('Sync Started', `Syncing artwork for all ${state.games.length} titles...`, 'info');
 
   const removeListener = window.api.onSyncProgress((data) => {
     const percent = Math.round((data.current / data.total) * 100);
@@ -943,7 +964,7 @@ function initEventListeners() {
           { manifestUpdatePending: !!eventData.result.manifestUpdatePending }
         );
       }
-      window.rescanLibrary();
+      window.rescanLibrary({ silent: true });
     }
   });
 }
@@ -1102,7 +1123,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? `Cached best 1:1 cover for ${sample} in Vault (will inject when Xbox App closes).`
         : `Downloaded and injected best 1:1 cover for ${sample}.`;
       window.showToast('New Game Artwork Synced', detail, 'success');
-      if (window.rescanLibrary) window.rescanLibrary();
+      if (window.rescanLibrary) window.rescanLibrary({ silent: true });
     });
   }
 
@@ -1163,6 +1184,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Initial scan on startup
-  window.rescanLibrary();
+  window.rescanLibrary({ silent: true });
 });
 

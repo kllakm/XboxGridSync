@@ -213,11 +213,12 @@ class XboxAppInjector {
   }
 
   terminateXboxProcesses() {
-    console.log('[Injector] Closing Xbox App UI & FT processes...');
+    console.log('[Injector] Closing Xbox App UI & FT processes (including child WebView2)...');
     try {
       const { spawnSync } = require('child_process');
       spawnSync('taskkill.exe', [
         '/F',
+        '/T',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
         '/IM', 'XboxPcAppCE.exe',
@@ -231,11 +232,12 @@ class XboxAppInjector {
   }
 
   async terminateXboxProcessesAsync() {
-    console.log('[Injector] Closing Xbox App UI & FT processes (async)...');
+    console.log('[Injector] Closing Xbox App UI & FT processes (async, including child WebView2)...');
     return new Promise((resolve) => {
       const { execFile } = require('child_process');
       execFile('taskkill.exe', [
         '/F',
+        '/T',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
         '/IM', 'XboxPcAppCE.exe',
@@ -271,15 +273,38 @@ class XboxAppInjector {
     console.log('[Injector] Refreshing Xbox PC App UI & artwork cache safely...');
     try {
       await this.terminateXboxProcessesAsync();
-      await this.waitForXboxUiExit(3000);
+      await this.waitForXboxUiExit(3500);
+      // Allow child WebView2 processes to fully release file locks on EBWebView HTTP cache files
+      await new Promise(r => setTimeout(r, 350));
       await this.flushPendingManifestUpdates();
       await this.clearImageCache({ allowWebViewHttpCache: true });
-      await new Promise(r => setTimeout(r, 300));
-      spawn('cmd.exe', ['/c', 'start', 'xbox:'], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true
-      }).unref();
+      await new Promise(r => setTimeout(r, 400));
+
+      let launched = false;
+      try {
+        const expProc = spawn('explorer.exe', ['xbox:'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true
+        });
+        expProc.on('error', () => {});
+        expProc.unref();
+        launched = true;
+      } catch (e) {}
+
+      if (!launched) {
+        try {
+          const cmdProc = spawn('cmd.exe', ['/c', 'start', '', 'xbox:'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true
+          });
+          cmdProc.on('error', () => {});
+          cmdProc.unref();
+        } catch (e) {}
+      }
+
+      await new Promise(r => setTimeout(r, 500));
       return { success: true, message: 'Xbox PC App refreshed safely (Gaming Services untouched).' };
     } catch (err) {
       console.error('[Injector] Error restarting Xbox App:', err.message);

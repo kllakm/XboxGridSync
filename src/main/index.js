@@ -19,29 +19,57 @@ diagnostics.initLogCapture();
 // 1. Check for CLI headless flags (--restore-silent or --headless)
 const isSilentRestore = process.argv.includes('--restore-silent') || process.argv.includes('--headless');
 
+function appendSchedulerLog(message) {
+  try {
+    const logPath = path.join(config.baseDir, 'scheduler.log');
+    if (!fs.existsSync(config.baseDir)) {
+      fs.mkdirSync(config.baseDir, { recursive: true });
+    }
+    const line = `[${new Date().toISOString()}] ${message}`;
+    let lines = [];
+    if (fs.existsSync(logPath)) {
+      lines = fs.readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean);
+    }
+    lines.push(line);
+    if (lines.length > 100) {
+      lines = lines.slice(lines.length - 100);
+    }
+    fs.writeFileSync(logPath, lines.join('\n') + '\n', 'utf8');
+  } catch (e) {}
+}
+
 if (isSilentRestore) {
-  (async () => {
+  app.whenReady().then(async () => {
     console.log('[CLI] Running in silent auto-restore mode...');
+    appendSchedulerLog(`CLI restore started (args=${process.argv.slice(1).join(' ')})`);
     try {
       if (!config.get('autoRestore') && !config.get('autoSyncNewGames')) {
         console.log('[CLI] Auto-restore and auto-sync are disabled in config — exiting cleanly.');
+        appendSchedulerLog('Skipped: autoRestore and autoSyncNewGames are both disabled.');
       } else {
         vault.init();
         const result = await watcher.executeSilentRestore('cli_restore');
         watcher.stop();
         if (result && result.skipped) {
           console.log('[CLI] Silent restore skipped.');
+          appendSchedulerLog('Skipped by watcher (already running or disabled).');
         } else {
-          console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} cover(s) restored${result.autoRefreshed ? ' (Xbox App refreshed)' : ''}.`);
+          const msg = `Restored ${result.restored}/${result.total} cover(s) (xboxRunning=${!!result.xboxRunning}, autoRefreshed=${!!result.autoRefreshed}).`;
+          console.log(`[CLI] Silent restore complete: ${msg}`);
+          appendSchedulerLog(msg);
+          if (result && result.autoRefreshed) {
+            // Allow detached xbox: relaunch to dispatch cleanly before exiting
+            await new Promise(r => setTimeout(r, 1200));
+          }
         }
       }
     } catch (err) {
       console.error('[CLI] Error during silent restore:', err.message);
+      appendSchedulerLog(`Error: ${err.message}`);
     }
-    process.exit(0);
-  })();
-}
-
+    app.exit(0);
+  });
+} else {
 // 2. High-DPI display awareness & crisp text rendering
 app.commandLine.appendSwitch('enable-features', 'OverlayScrollbar,Accelerated2dCanvas');
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
@@ -740,4 +768,5 @@ ipcMain.handle('updater:download', async (event, url) => {
   }
   return false;
 });
+} // end GUI mode else
 
