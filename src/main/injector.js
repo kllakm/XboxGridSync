@@ -53,6 +53,21 @@ class XboxAppInjector {
       'Default',
       'Cache'
     );
+    this.ebWebViewGpuCacheDir = path.join(
+      this.packagePath,
+      'LocalState',
+      'EBWebView',
+      'Default',
+      'GPUCache'
+    );
+    this.ebWebViewSwCacheDir = path.join(
+      this.packagePath,
+      'LocalState',
+      'EBWebView',
+      'Default',
+      'Service Worker',
+      'CacheStorage'
+    );
     this.wcfWebViewCacheDir = path.join(
       this.packagePath,
       'LocalState',
@@ -61,6 +76,25 @@ class XboxAppInjector {
       'EBWebView',
       'Default',
       'Cache'
+    );
+    this.wcfWebViewGpuCacheDir = path.join(
+      this.packagePath,
+      'LocalState',
+      'wcf.data',
+      'webview.data',
+      'EBWebView',
+      'Default',
+      'GPUCache'
+    );
+    this.wcfWebViewSwCacheDir = path.join(
+      this.packagePath,
+      'LocalState',
+      'wcf.data',
+      'webview.data',
+      'EBWebView',
+      'Default',
+      'Service Worker',
+      'CacheStorage'
     );
     this.clmManifestPath = path.join(
       this.customLibraryDir,
@@ -269,6 +303,35 @@ class XboxAppInjector {
     return !(await this.isXboxFtRunningAsync());
   }
 
+  async launchXboxApp() {
+    let launched = false;
+    try {
+      const expProc = spawn('explorer.exe', ['xbox:'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      expProc.on('error', () => {});
+      expProc.unref();
+      launched = true;
+    } catch (e) {}
+
+    if (!launched) {
+      try {
+        const cmdProc = spawn('cmd.exe', ['/c', 'start', '', 'xbox:'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true
+        });
+        cmdProc.on('error', () => {});
+        cmdProc.unref();
+      } catch (e) {}
+    }
+
+    await new Promise(r => setTimeout(r, 500));
+    return launched;
+  }
+
   async restartXboxApp() {
     console.log('[Injector] Refreshing Xbox PC App UI & artwork cache safely...');
     try {
@@ -279,32 +342,7 @@ class XboxAppInjector {
       await this.flushPendingManifestUpdates();
       await this.clearImageCache({ allowWebViewHttpCache: true });
       await new Promise(r => setTimeout(r, 400));
-
-      let launched = false;
-      try {
-        const expProc = spawn('explorer.exe', ['xbox:'], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true
-        });
-        expProc.on('error', () => {});
-        expProc.unref();
-        launched = true;
-      } catch (e) {}
-
-      if (!launched) {
-        try {
-          const cmdProc = spawn('cmd.exe', ['/c', 'start', '', 'xbox:'], {
-            detached: true,
-            stdio: 'ignore',
-            windowsHide: true
-          });
-          cmdProc.on('error', () => {});
-          cmdProc.unref();
-        } catch (e) {}
-      }
-
-      await new Promise(r => setTimeout(r, 500));
+      await this.launchXboxApp();
       return { success: true, message: 'Xbox PC App refreshed safely (Gaming Services untouched).' };
     } catch (err) {
       console.error('[Injector] Error restarting Xbox App:', err.message);
@@ -577,11 +615,16 @@ class XboxAppInjector {
       return;
     }
 
-    // 2. Purge Edge WebView2 HTTP Cache only when explicitly requested and UI is closed
+    // 2. Purge Edge WebView2 HTTP/GPU/Service Worker image caches only when explicitly requested and UI is closed
+    // (Preserves SQLite DBs, Code Cache, Local Storage, IndexedDB, Cookies, and Login Data.)
     if (allowWebViewHttpCache) {
       const webViewDirs = [
         this.ebWebViewCacheDir,
-        this.wcfWebViewCacheDir
+        this.wcfWebViewCacheDir,
+        this.ebWebViewGpuCacheDir,
+        this.wcfWebViewGpuCacheDir,
+        this.ebWebViewSwCacheDir,
+        this.wcfWebViewSwCacheDir
       ];
       for (const wDir of webViewDirs) {
         if (fs.existsSync(wDir)) {
@@ -854,7 +897,7 @@ class XboxAppInjector {
     ];
 
     const candidateIds = new Set();
-    const rawIds = [game.appId, game.originalId, game.externalPlatformId, game.id].filter(Boolean);
+    const rawIds = [game.appId, game.originalId, game.externalPlatformId, game.id, game.gameId].filter(Boolean);
     for (const r of rawIds) {
       const s = String(r).toLowerCase().trim();
       if (!s) continue;
@@ -909,7 +952,7 @@ class XboxAppInjector {
   // Resolve the exact filesystem path that Xbox App expects for a game cover (live-manifest-first)
   resolveTargetImagePath(game) {
     const launcher = (game.launcher || 'custom').toLowerCase();
-    const safeId = vault.sanitizeIdentifier(game.id);
+    const safeId = vault.sanitizeIdentifier(game.id || game.gameId);
     const cachedTarget = typeof game.targetImagePath === 'string' ? game.targetImagePath : '';
 
     const isCustomOrShortcut = launcher === 'shortcut' ||
@@ -1503,6 +1546,8 @@ class XboxAppInjector {
     const entries = vault.getAllVaultEntries();
     console.log(`[Injector] Checking ${entries.length} Vault entries for Xbox App restore (onlyMissing=${onlyMissing})...`);
     let restored = 0;
+    const restoredTitles = [];
+    const failedTitles = [];
     let manifestUpdatePending = false;
     const xboxRunning = await this.isXboxAppRunningAsync();
 
@@ -1510,7 +1555,8 @@ class XboxAppInjector {
       try {
         if (vault.hasCover(entry.gameId)) {
           const gameStub = {
-            id: entry.gameId,
+            id: entry.id || entry.gameId,
+            gameId: entry.gameId,
             title: entry.title,
             launcher: entry.launcher,
             appId: entry.appId,
@@ -1542,8 +1588,10 @@ class XboxAppInjector {
           const res = this.injectGame(gameStub, { skipCacheClear: true });
           if (res.manifestUpdatePending) manifestUpdatePending = true;
           restored++;
+          restoredTitles.push(gameStub.title || gameStub.id);
         }
       } catch (err) {
+        failedTitles.push({ title: entry.title || entry.gameId, error: err.message });
         console.warn(`[Injector] Failed restoring ${entry.gameId}:`, err.message);
       }
       await new Promise(r => setImmediate(r));
@@ -1556,7 +1604,7 @@ class XboxAppInjector {
       await this.clearImageCache();
     }
     console.log(`[Injector] Restored ${restored}/${entries.length} covers.`);
-    return { total: entries.length, restored, manifestUpdatePending };
+    return { total: entries.length, restored, manifestUpdatePending, restoredTitles, failedTitles };
   }
 
   // Check whether an original cover backup (or Vault entry) exists for a game
@@ -1683,8 +1731,10 @@ class XboxAppInjector {
       config.set({
         autoRestore: false,
         watchEnabled: false,
-        taskSchedulerEnabled: false
+        taskSchedulerEnabled: false,
+        steamBridgeEnabled: false
       });
+      try { require('./steamBridge').undo(); } catch (e) {}
     } catch (e) {}
 
     // 2. Restore all recorded .bak files back to their original Xbox App paths

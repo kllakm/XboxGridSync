@@ -820,6 +820,7 @@ window.ModalManager = {
     const autoRestoreCheck = document.getElementById('settingAutoRestore');
     const watcherCheck = document.getElementById('settingLiveWatcher');
     const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
+    const steamBridgeCheck = document.getElementById('settingSteamBridge');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
     const fseDefaultCheck = document.getElementById('settingFseDefault');
     const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
@@ -828,6 +829,7 @@ window.ModalManager = {
       autoRestore: autoRestoreCheck ? autoRestoreCheck.checked : true,
       watchEnabled: watcherCheck ? watcherCheck.checked : true,
       autoSyncNewGames: autoSyncNewCheck ? autoSyncNewCheck.checked : true,
+      steamBridgeEnabled: steamBridgeCheck ? steamBridgeCheck.checked : true,
       closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
       fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
       autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : true
@@ -851,6 +853,7 @@ window.ModalManager = {
     const schedulerCheck = document.getElementById('settingTaskScheduler');
     const watcherCheck = document.getElementById('settingLiveWatcher');
     const autoSyncNewCheck = document.getElementById('settingAutoSyncNewGames');
+    const steamBridgeCheck = document.getElementById('settingSteamBridge');
     const closeToTrayCheck = document.getElementById('settingCloseToTray');
     const fseDefaultCheck = document.getElementById('settingFseDefault');
     const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
@@ -865,6 +868,7 @@ window.ModalManager = {
       autoRestoreCheck,
       watcherCheck,
       autoSyncNewCheck,
+      steamBridgeCheck,
       closeToTrayCheck,
       fseDefaultCheck,
       autoRefreshXboxCheck
@@ -1006,6 +1010,7 @@ window.ModalManager = {
           if (res && res.success) {
             if (autoRestoreCheck) autoRestoreCheck.checked = false;
             if (watcherCheck) watcherCheck.checked = false;
+            if (steamBridgeCheck) steamBridgeCheck.checked = false;
             if (schedulerCheck) schedulerCheck.checked = false;
             this._initialSchedulerEnabled = false;
             if (window.updateShieldBadge) window.updateShieldBadge(false);
@@ -1329,6 +1334,8 @@ window.ModalManager = {
       if (schedulerCheck) schedulerCheck.checked = scheduler.registered;
       if (watcherCheck) watcherCheck.checked = !!config.watchEnabled;
       if (autoSyncNewCheck) autoSyncNewCheck.checked = config.autoSyncNewGames !== false;
+      const steamBridgeCheck = document.getElementById('settingSteamBridge');
+      if (steamBridgeCheck) steamBridgeCheck.checked = config.steamBridgeEnabled !== false;
       if (closeToTrayCheck) closeToTrayCheck.checked = !!config.closeToTray;
 
       const fseDefaultCheck = document.getElementById('settingFseDefault');

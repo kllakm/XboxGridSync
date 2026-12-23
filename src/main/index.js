@@ -12,6 +12,7 @@ const scheduler = require('./scheduler');
 const tray = require('./tray');
 const updater = require('./updater');
 const diagnostics = require('./diagnostics');
+const steamBridge = require('./steamBridge');
 
 // Capture console logs into a sanitized ring buffer for diagnostic report exports
 diagnostics.initLogCapture();
@@ -43,18 +44,27 @@ if (isSilentRestore) {
     console.log('[CLI] Running in silent auto-restore mode...');
     appendSchedulerLog(`CLI restore started (args=${process.argv.slice(1).join(' ')})`);
     try {
-      if (!config.get('autoRestore') && !config.get('autoSyncNewGames')) {
-        console.log('[CLI] Auto-restore and auto-sync are disabled in config — exiting cleanly.');
-        appendSchedulerLog('Skipped: autoRestore and autoSyncNewGames are both disabled.');
+      if (!config.get('autoRestore') && !config.get('autoSyncNewGames') && config.get('steamBridgeEnabled') === false) {
+        console.log('[CLI] Auto-restore, auto-sync, and Steam bridge are all disabled in config — exiting cleanly.');
+        appendSchedulerLog('Skipped: autoRestore, autoSyncNewGames, and steamBridgeEnabled are all disabled.');
       } else {
         vault.init();
         const result = await watcher.executeSilentRestore('cli_restore');
         watcher.stop();
-        if (result && result.skipped) {
+        const bridgeInfo = result && result.steamBridge && result.steamBridge.rebuilt
+          ? ` steamBridge=rebuilt(${result.steamBridge.apps} apps, ${result.steamBridge.patched} patched)`
+          : '';
+        if (result && result.skipped && !bridgeInfo) {
           console.log('[CLI] Silent restore skipped.');
           appendSchedulerLog('Skipped by watcher (already running or disabled).');
         } else {
-          const msg = `Restored ${result.restored}/${result.total} cover(s) (xboxRunning=${!!result.xboxRunning}, autoRefreshed=${!!result.autoRefreshed}).`;
+          const restoredList = Array.isArray(result.restoredTitles) && result.restoredTitles.length > 0
+            ? ` restored=[${result.restoredTitles.join(', ')}]`
+            : '';
+          const failedList = Array.isArray(result.failedTitles) && result.failedTitles.length > 0
+            ? ` failed=[${result.failedTitles.map(f => `${f.title}: ${f.error}`).join('; ')}]`
+            : '';
+          const msg = `Restored ${result.restored}/${result.total} cover(s) (xboxRunning=${!!result.xboxRunning}, autoRefreshed=${!!result.autoRefreshed}).${bridgeInfo}${restoredList}${failedList}`;
           console.log(`[CLI] Silent restore complete: ${msg}`);
           appendSchedulerLog(msg);
           if (result && result.autoRefreshed) {
@@ -256,9 +266,12 @@ function createWindow() {
 
   watcher.start();
 
-  // Defer Task Scheduler & Start Menu shortcut checks to background so window startup never blocks
+  // Defer Task Scheduler, Steam bridge & Start Menu shortcut checks to background so window startup never blocks
   setTimeout(() => {
     try {
+      if (config.get('steamBridgeEnabled') !== false) {
+        steamBridge.ensureAppInfo();
+      }
       if (config.get('taskSchedulerEnabled')) {
         if (!scheduler.isRegistered()) {
           scheduler.register(getPersistentExePath(), { allowElevation: false });
@@ -599,8 +612,16 @@ ipcMain.handle('config:get', async () => {
 
 ipcMain.handle('config:set', async (event, newSettings) => {
   const updated = config.set(newSettings);
-  if (typeof newSettings.watchEnabled !== 'undefined' || typeof newSettings.autoSyncNewGames !== 'undefined') {
-    if (updated.watchEnabled || updated.autoSyncNewGames) watcher.start();
+  if (typeof newSettings.steamBridgeEnabled !== 'undefined') {
+    if (updated.steamBridgeEnabled !== false) steamBridge.ensureAppInfo();
+    else steamBridge.undo();
+  }
+  if (
+    typeof newSettings.watchEnabled !== 'undefined' ||
+    typeof newSettings.autoSyncNewGames !== 'undefined' ||
+    typeof newSettings.steamBridgeEnabled !== 'undefined'
+  ) {
+    if (updated.watchEnabled || updated.autoSyncNewGames || updated.steamBridgeEnabled !== false) watcher.start();
     else watcher.stop();
   }
   tray.updateContextMenu();

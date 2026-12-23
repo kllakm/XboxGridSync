@@ -4,6 +4,7 @@ const os = require('os');
 const injector = require('./injector');
 const config = require('./config');
 const vault = require('./vault');
+const steamBridge = require('./steamBridge');
 
 const PROVIDER_DIRS = ['steam', 'epic', 'gog', 'ea', 'ubi', 'bnet'];
 const PROVIDER_LAUNCHERS = new Set(['STEAM', 'EPIC', 'GOG', 'EA', 'UBISOFT', 'BNET']);
@@ -240,9 +241,9 @@ class BackgroundWatcher {
 
   // Handle-free periodic polling: NEVER holds a recursive fs.watch directory handle inside Microsoft.GamingApp_8wekyb3d8bbwe
   start() {
-    const enabled = config.get('watchEnabled') || config.get('autoSyncNewGames');
+    const enabled = config.get('watchEnabled') || config.get('autoSyncNewGames') || config.get('steamBridgeEnabled') !== false;
     if (!enabled) {
-      console.log('[Watcher] Periodic artwork shield & auto-sync are disabled in config.');
+      console.log('[Watcher] Periodic artwork shield, auto-sync & Steam bridge are disabled in config.');
       return;
     }
 
@@ -251,6 +252,12 @@ class BackgroundWatcher {
     console.log('[Watcher] Starting handle-free periodic artwork shield (15s interval, zero directory locks).');
     this.pollTimer = setInterval(async () => {
       if (this.isRestoring) return;
+
+      // Step 0: Keep legacy Steam appcache/appinfo.vdf rebuilt when Steam uses sharded files (<0.1ms when unchanged)
+      if (config.get('steamBridgeEnabled') !== false) {
+        try { steamBridge.ensureAppInfo(); } catch (e) {}
+      }
+
       if (injector.lastWriteTime && (Date.now() - injector.lastWriteTime < 8000)) return;
 
       // Always run fast statSync check for newly installed games (Stage 1 Vault save is safe even while Xbox App is open)
@@ -295,6 +302,16 @@ class BackgroundWatcher {
     this.isRestoring = true;
 
     try {
+      // 0. Ensure Steam compatibility bridge appinfo.vdf is present before checking/restoring covers
+      let steamBridgeResult = null;
+      if (config.get('steamBridgeEnabled') !== false) {
+        try {
+          steamBridgeResult = steamBridge.ensureAppInfo();
+        } catch (sbErr) {
+          console.warn('[Watcher] Steam bridge check warning:', sbErr.message);
+        }
+      }
+
       // 0A. Flush queued CustomLibraryManagement.manifest imagePath updates ONLY while Xbox App UI is closed.
       if (!xboxRunning) {
         if (typeof injector.flushPendingManifestUpdates === 'function') {
@@ -315,13 +332,13 @@ class BackgroundWatcher {
       // Respect autoRestore toggle (manual / explicit reasons still run)
       const isExplicitReason = reason === 'new_game_installed';
       if (!config.get('autoRestore') && !isExplicitReason) {
-        return { skipped: true, total: 0, restored: 0 };
+        return { skipped: true, total: 0, restored: 0, steamBridge: steamBridgeResult };
       }
 
       // 1. Inspect active vaulted covers (including _v2.png / .jpg siblings) for missing or overwritten artwork
       const entries = vault.getAllVaultEntries();
       if (!entries || entries.length === 0) {
-        return { total: 0, restored: 0 };
+        return { total: 0, restored: 0, steamBridge: steamBridgeResult };
       }
 
       const inspectEntries = () => {
@@ -362,29 +379,46 @@ class BackgroundWatcher {
         }
       }
 
+      const shouldCloseAndRefresh = xboxRunning && !!config.get('autoRefreshXboxApp') && (scan.needsImageRestoreCount > 0 || scan.needsManifestOnlyCount > 0);
       const needsImmediateManifestFlush = !xboxRunning && scan.needsManifestOnlyCount > 0;
-      if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush) {
+      if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush && !shouldCloseAndRefresh) {
         if (xboxRunning && scan.needsManifestOnlyCount > 0) {
           this.scheduleDeferredRestore('pending_manifest_flush');
         }
-        return { total: entries.length, restored: 0 };
+        return { total: entries.length, restored: 0, steamBridge: steamBridgeResult };
       }
 
-      console.log(`[Watcher] Detected ${scan.needsImageRestoreCount} missing/overwritten cover(s) (xboxRunning=${xboxRunning}). Restoring from Vault...`);
-      const result = await injector.restoreAllFromVault({
-        onlyMissing: true,
-        skipManifestFlush: xboxRunning
-      });
-
-      if (result.manifestUpdatePending || (xboxRunning && typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0)) {
-        this.scheduleDeferredRestore('pending_manifest_flush');
-      }
-
+      let result;
       let autoRefreshed = false;
-      if (result.restored > 0 && xboxRunning && config.get('autoRefreshXboxApp')) {
-        console.log('[Watcher] autoRefreshXboxApp enabled — refreshing Xbox PC App UI to display restored artwork.');
-        await injector.restartXboxApp();
-        autoRefreshed = true;
+
+      if (shouldCloseAndRefresh) {
+        // Close Xbox PC App + child WebView2 FIRST so Home-page recent tiles release locks before restoring covers & purging caches
+        console.log(`[Watcher] Closing Xbox PC App before restoring ${scan.needsImageRestoreCount} cover(s) and refreshing caches...`);
+        try {
+          await injector.terminateXboxProcessesAsync();
+          await injector.waitForXboxUiExit(3500);
+          await new Promise(r => setTimeout(r, 350));
+          result = await injector.restoreAllFromVault({
+            onlyMissing: true,
+            skipManifestFlush: false
+          });
+          await injector.clearImageCache({ allowWebViewHttpCache: true });
+          await new Promise(r => setTimeout(r, 400));
+        } finally {
+          // Always relaunch Xbox PC App cleanly even if restore encountered an error
+          await injector.launchXboxApp();
+          autoRefreshed = true;
+        }
+      } else {
+        console.log(`[Watcher] Detected ${scan.needsImageRestoreCount} missing/overwritten cover(s) (xboxRunning=${xboxRunning}). Restoring from Vault...`);
+        result = await injector.restoreAllFromVault({
+          onlyMissing: true,
+          skipManifestFlush: xboxRunning
+        });
+      }
+
+      if (result.manifestUpdatePending || (!autoRefreshed && xboxRunning && typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0)) {
+        this.scheduleDeferredRestore('pending_manifest_flush');
       }
 
       if (result.restored > 0 && this.onRestoreCallback) {
@@ -396,7 +430,7 @@ class BackgroundWatcher {
           timestamp: new Date().toISOString()
         });
       }
-      return { ...result, xboxRunning, autoRefreshed };
+      return { ...result, xboxRunning, autoRefreshed, steamBridge: steamBridgeResult };
     } catch (err) {
       console.error('[Watcher] Error during auto-restore:', err.message);
       return { total: 0, restored: 0, error: err.message };

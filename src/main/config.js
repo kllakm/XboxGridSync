@@ -19,6 +19,7 @@ class ConfigManager {
       startMinimized: false,
       autoRefreshXboxApp: true,
       autoSyncNewGames: true,
+      steamBridgeEnabled: true,
       skippedAutoSyncIds: [],
       hasSeenTutorial: false,
       customGames: []

@@ -427,6 +427,7 @@ class VaultManager {
           if (fs.existsSync(coverPath)) {
             const meta = this.getMetadata(gameId) || {};
             entries.push({
+              id: gameId,
               gameId,
               coverPath,
               savedAt: meta.savedAt || null,

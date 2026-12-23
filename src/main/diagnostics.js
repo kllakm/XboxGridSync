@@ -218,6 +218,14 @@ async function exportDiagnosticReport(options = {}) {
     fs.writeFileSync(path.join(stageDir, 'manifests_summary.json'), sanitizeText(JSON.stringify(manifestsSummary, null, 2)), 'utf8');
     fs.writeFileSync(path.join(stageDir, 'recent_logs.txt'), sanitizeText(recentLogs), 'utf8');
 
+    const schedulerLogPath = path.join(config.baseDir, 'scheduler.log');
+    if (fs.existsSync(schedulerLogPath)) {
+      try {
+        const rawSchedLog = fs.readFileSync(schedulerLogPath, 'utf8');
+        fs.writeFileSync(path.join(stageDir, 'scheduler_log.txt'), sanitizeText(rawSchedLog), 'utf8');
+      } catch (e) {}
+    }
+
     const psStage = stageDir.replace(/'/g, "''");
     const psZip = zipPath.replace(/'/g, "''");
     const psCmd = `Compress-Archive -Path '${psStage}\\*' -DestinationPath '${psZip}' -Force`;
