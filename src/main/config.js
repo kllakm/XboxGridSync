@@ -17,7 +17,7 @@ class ConfigManager {
       taskSchedulerEnabled: true,
       closeToTray: true,
       startMinimized: false,
-      autoRefreshXboxApp: false,
+      autoRefreshXboxApp: true,
       autoSyncNewGames: true,
       skippedAutoSyncIds: [],
       hasSeenTutorial: false,

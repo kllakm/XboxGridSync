@@ -23,13 +23,17 @@ if (isSilentRestore) {
   (async () => {
     console.log('[CLI] Running in silent auto-restore mode...');
     try {
-      vault.init();
-      const result = await watcher.executeSilentRestore('cli_restore');
-      if (result && result.deferred) {
-        watcher.stop();
-        console.log('[CLI] Xbox PC App is active — skipped silent restore to avoid colliding with live Gaming Services session.');
+      if (!config.get('autoRestore') && !config.get('autoSyncNewGames')) {
+        console.log('[CLI] Auto-restore and auto-sync are disabled in config — exiting cleanly.');
       } else {
-        console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} covers restored.`);
+        vault.init();
+        const result = await watcher.executeSilentRestore('cli_restore');
+        watcher.stop();
+        if (result && result.skipped) {
+          console.log('[CLI] Silent restore skipped.');
+        } else {
+          console.log(`[CLI] Silent restore complete: ${result.restored}/${result.total} cover(s) restored${result.autoRefreshed ? ' (Xbox App refreshed)' : ''}.`);
+        }
       }
     } catch (err) {
       console.error('[CLI] Error during silent restore:', err.message);
@@ -227,8 +231,12 @@ function createWindow() {
   // Defer Task Scheduler & Start Menu shortcut checks to background so window startup never blocks
   setTimeout(() => {
     try {
-      if (config.get('taskSchedulerEnabled') && !scheduler.isRegistered()) {
-        scheduler.register(getPersistentExePath(), { allowElevation: false });
+      if (config.get('taskSchedulerEnabled')) {
+        if (!scheduler.isRegistered()) {
+          scheduler.register(getPersistentExePath(), { allowElevation: false });
+        } else if (typeof scheduler.upgradeExistingTaskIfNeeded === 'function') {
+          scheduler.upgradeExistingTaskIfNeeded(getPersistentExePath());
+        }
       }
       ensureStartMenuShortcut();
     } catch (e) {}

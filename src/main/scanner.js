@@ -572,8 +572,19 @@ class GameScanner {
               const isCustomApp = isCustom && baseDir === path.join(this.xboxPackagePath, 'LocalState');
 
               let targetImagePath;
-              if (isCustom && item.imagePath) {
-                targetImagePath = require('./injector').normalizeXboxImagePath(item.imagePath, provDir);
+              if (item.imagePath) {
+                const candidateImg = require('./injector').normalizeXboxImagePath(item.imagePath, provDir);
+                if (candidateImg) {
+                  if (isCustom) {
+                    targetImagePath = candidateImg;
+                  } else {
+                    const resolvedCandidate = path.resolve(candidateImg).toLowerCase();
+                    const resolvedPkg = path.resolve(this.xboxPackagePath).toLowerCase();
+                    if (resolvedCandidate.startsWith(resolvedPkg + path.sep)) {
+                      targetImagePath = candidateImg;
+                    }
+                  }
+                }
               }
               if (!targetImagePath && isCustom) {
                 const clmImgCandidate = path.join(provDir, 'images', `${vault.sanitizeIdentifier(rawId)}.png`);
@@ -885,8 +896,15 @@ class GameScanner {
       let coverUrl = hasVaultCover ? vault.getCoverAsDataUrl(game) : null;
       let isSquare = true;
 
-      // Ingest active on-disk thumbnail into Vault if Vault doesn't already have one
-      if (!coverUrl && game.currentThumbnail && fs.existsSync(game.currentThumbnail) && !game.currentThumbnail.toLowerCase().endsWith('.exe')) {
+      // Ingest active on-disk thumbnail into Vault ONLY for dedicated Grid Sync custom covers (xgs-custom-*)
+      // NEVER ingest Xbox App's default ThirdPartyLibraries\steam\steam_<appid>.png icons into the Vault!
+      if (
+        !coverUrl &&
+        game.currentThumbnail &&
+        /^xgs-custom-/i.test(path.basename(game.currentThumbnail)) &&
+        fs.existsSync(game.currentThumbnail) &&
+        !game.currentThumbnail.toLowerCase().endsWith('.exe')
+      ) {
         try {
           const stats = fs.statSync(game.currentThumbnail);
           if (stats.size > 500) {

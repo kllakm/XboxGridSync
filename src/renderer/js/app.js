@@ -925,14 +925,24 @@ function initEventListeners() {
     mainCol.addEventListener('scroll', updateFseScrollState, { passive: true });
   }
 
-  // Auto-restore event from FileSystemWatcher
+  // Auto-restore event from periodic Update Shield watcher
   window.api.onAutoRestoreEvent((eventData) => {
     if (eventData && eventData.result && eventData.result.restored > 0) {
-      window.showToast(
-        'Artwork Shield Protected',
-        `Xbox App update detected (${eventData.reason}). Automatically restored ${eventData.result.restored} master covers from Vault.`,
-        'success'
-      );
+      const count = eventData.result.restored;
+      const msg = `Restored ${count} master cover${count === 1 ? '' : 's'} from Vault (${eventData.reason}).`;
+      if (eventData.autoRefreshed) {
+        window.showToast(
+          'Artwork Shield Protected',
+          `${msg} Xbox PC App UI refreshed.`,
+          'success'
+        );
+      } else {
+        window.maybeShowXboxRefreshToast(
+          'Artwork Shield Protected',
+          msg,
+          { manifestUpdatePending: !!eventData.result.manifestUpdatePending }
+        );
+      }
       window.rescanLibrary();
     }
   });

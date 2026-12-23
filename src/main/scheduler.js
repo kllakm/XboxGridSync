@@ -66,9 +66,13 @@ class TaskSchedulerManager {
       <Enabled>true</Enabled>
       <Delay>PT45S</Delay>
       <Repetition>
-        <Interval>PT30M</Interval>
+        <Interval>PT5M</Interval>
         <StopAtDurationEnd>false</StopAtDurationEnd>
       </Repetition>
+    </LogonTrigger>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT2M</Delay>
     </LogonTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>
@@ -151,22 +155,23 @@ class TaskSchedulerManager {
         }
       }
 
-      // Tier 3: Standard User Fallback (Hourly Task - 100% works without administrator rights or UAC prompts)
+      // Tier 3: Standard User Fallback (Every 5 Minutes - 100% works without administrator rights or UAC prompts)
       if (!registered) {
         try {
           const trCommand = `"${exe}" ${args}`.trim();
-          const hourlyRes = spawnSync('schtasks.exe', [
+          const repeatRes = spawnSync('schtasks.exe', [
             '/Create',
-            '/SC', 'HOURLY',
+            '/SC', 'MINUTE',
+            '/MO', '5',
             '/TN', this.taskName,
             '/TR', trCommand,
             '/F'
           ], { encoding: 'utf8', windowsHide: true });
-          if (hourlyRes.status === 0) {
+          if (repeatRes.status === 0) {
             registered = this.isRegistered();
           }
-        } catch (hourlyErr) {
-          console.warn('[Scheduler] User-level task registration error:', hourlyErr.message);
+        } catch (repeatErr) {
+          console.warn('[Scheduler] User-level task registration error:', repeatErr.message);
         }
       }
 
@@ -255,6 +260,67 @@ class TaskSchedulerManager {
       }
     } catch (err) {
       return { success: false, error: err.message };
+    }
+  }
+
+  // Silently upgrade existing non-elevated tasks from older 30m/hourly intervals to 5m
+  // without ever downgrading or touching an elevated EventTrigger task that rejects non-elevated updates.
+  upgradeExistingTaskIfNeeded(exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath) {
+    const { spawnSync } = require('child_process');
+    try {
+      const taskName = this.getRegisteredTaskName();
+      if (!taskName) return { upgraded: false, reason: 'not_registered' };
+
+      const qRes = spawnSync('schtasks.exe', ['/Query', '/TN', taskName, '/XML'], { encoding: 'utf8', windowsHide: true });
+      if (qRes.status !== 0 || !qRes.stdout) {
+        return { upgraded: false, reason: 'query_failed' };
+      }
+
+      const existingXml = qRes.stdout;
+      if (/<Interval>\s*PT5M\s*<\/Interval>/i.test(existingXml)) {
+        return { upgraded: false, reason: 'already_current' };
+      }
+
+      const hasEventTrigger = /<EventTrigger[\s>/]/i.test(existingXml);
+      const { exe, args } = this.getExecutionCommand(exePath);
+
+      if (hasEventTrigger) {
+        // Try non-elevated Tier 1 XML update only; never downgrade an elevated EventTrigger task
+        const xml = this.generateTaskXml(exe, args);
+        const bom = Buffer.from([0xFF, 0xFE]);
+        fs.writeFileSync(this.tempXmlPath, Buffer.concat([bom, Buffer.from(xml, 'utf16le')]));
+        try {
+          const updRes = spawnSync('schtasks.exe', ['/Create', '/TN', this.taskName, '/XML', this.tempXmlPath, '/F'], {
+            encoding: 'utf8',
+            windowsHide: true
+          });
+          if (updRes.status === 0) {
+            console.log(`[Scheduler] Upgraded "${this.taskName}" repetition interval to PT5M.`);
+            return { upgraded: true, mode: 'xml' };
+          }
+          return { upgraded: false, reason: 'elevated_untouched' };
+        } finally {
+          try { if (fs.existsSync(this.tempXmlPath)) fs.unlinkSync(this.tempXmlPath); } catch (e) {}
+        }
+      }
+
+      // Standard user task without EventTrigger: safe to upgrade to every 5 minutes without UAC
+      const trCommand = `"${exe}" ${args}`.trim();
+      const repeatRes = spawnSync('schtasks.exe', [
+        '/Create',
+        '/SC', 'MINUTE',
+        '/MO', '5',
+        '/TN', taskName,
+        '/TR', trCommand,
+        '/F'
+      ], { encoding: 'utf8', windowsHide: true });
+      if (repeatRes.status === 0) {
+        console.log(`[Scheduler] Upgraded "${taskName}" schedule to every 5 minutes.`);
+        return { upgraded: true, mode: 'minute_5' };
+      }
+      return { upgraded: false, reason: 'update_failed' };
+    } catch (err) {
+      return { upgraded: false, error: err.message };
     }
   }
 

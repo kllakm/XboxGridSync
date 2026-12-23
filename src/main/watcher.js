@@ -188,19 +188,18 @@ class BackgroundWatcher {
           added++;
           titles.push(game.title || game.id);
 
-          // Stage 2: Inject immediately if Xbox App is closed, otherwise defer until exit
-          if (!xboxRunning && !this.isXboxAppRunning()) {
-            try {
-              injector.injectGame(game, { skipCacheClear: true });
-              injected++;
-            } catch (injErr) {
-              deferred++;
-              this.scheduleDeferredRestore('new_game_installed');
-              console.warn(`[Watcher] Could not immediately inject "${game.title}", deferred:`, injErr.message);
+          // Stage 2: Inject cover PNG immediately (safe for ThirdPartyLibraries even while Xbox App is running);
+          // defer only if the file is actively locked or needs a manifest flush.
+          try {
+            const injRes = injector.injectGame(game, { skipCacheClear: true });
+            injected++;
+            if (injRes && injRes.manifestUpdatePending) {
+              this.scheduleDeferredRestore('pending_manifest_flush');
             }
-          } else {
+          } catch (injErr) {
             deferred++;
             this.scheduleDeferredRestore('new_game_installed');
+            console.warn(`[Watcher] Could not immediately inject "${game.title}", deferred:`, injErr.message);
           }
         } catch (err) {
           this.failedAutoSyncIds.add(game.id);
@@ -249,7 +248,7 @@ class BackgroundWatcher {
 
     this.stop(); // ensure clean state
 
-    console.log('[Watcher] Starting handle-free periodic artwork shield (30s interval, zero directory locks).');
+    console.log('[Watcher] Starting handle-free periodic artwork shield (15s interval, zero directory locks).');
     this.pollTimer = setInterval(async () => {
       if (this.isRestoring) return;
       if (injector.lastWriteTime && (Date.now() - injector.lastWriteTime < 8000)) return;
@@ -260,9 +259,8 @@ class BackgroundWatcher {
       }
 
       if (!config.get('watchEnabled') || !config.get('autoRestore')) return;
-      if (this.isXboxAppRunning()) return;
       this.executeSilentRestore('periodic_shield_check');
-    }, 30000);
+    }, 15000);
   }
 
   stop() {
@@ -287,23 +285,23 @@ class BackgroundWatcher {
       return { skipped: true, total: 0, restored: 0 };
     }
 
-    if (this.isXboxAppRunning()) {
-      console.log(`[Watcher] Xbox PC App is currently active — deferring artwork restore (${reason}) until XboxPcApp.exe closes.`);
-      this.scheduleDeferredRestore(reason);
-      return { deferred: true, total: 0, restored: 0 };
-    }
-
-    if (this.deferTimer) {
+    const xboxRunning = this.isXboxAppRunning();
+    if (!xboxRunning && this.deferTimer) {
       clearInterval(this.deferTimer);
       this.deferTimer = null;
+      this.pendingRestoreReason = null;
     }
-    this.pendingRestoreReason = null;
+
     this.isRestoring = true;
 
     try {
-      // 0A. Flush any queued CustomLibraryManagement.manifest imagePath updates while Xbox App is closed
-      if (typeof injector.flushPendingManifestUpdates === 'function') {
-        await injector.flushPendingManifestUpdates();
+      // 0A. Flush queued CustomLibraryManagement.manifest imagePath updates ONLY while Xbox App UI is closed.
+      if (!xboxRunning) {
+        if (typeof injector.flushPendingManifestUpdates === 'function') {
+          await injector.flushPendingManifestUpdates();
+        }
+      } else if (typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0) {
+        this.scheduleDeferredRestore('pending_manifest_flush');
       }
 
       // 0B. Pick up newly installed Steam/launcher games when auto-sync is enabled
@@ -314,62 +312,91 @@ class BackgroundWatcher {
         });
       }
 
-      // 1. Verify if ANY active vaulted covers are missing, overwritten (size mismatch), or need manifest imagePath updates
+      // Respect autoRestore toggle (manual / explicit reasons still run)
+      const isExplicitReason = reason === 'new_game_installed';
+      if (!config.get('autoRestore') && !isExplicitReason) {
+        return { skipped: true, total: 0, restored: 0 };
+      }
+
+      // 1. Inspect active vaulted covers (including _v2.png / .jpg siblings) for missing or overwritten artwork
       const entries = vault.getAllVaultEntries();
       if (!entries || entries.length === 0) {
         return { total: 0, restored: 0 };
       }
 
-      let needsRestoreCount = 0;
-      for (const entry of entries) {
-        if (!injector.isGameActiveInXboxApp(entry)) {
-          continue;
-        }
+      const inspectEntries = () => {
+        let needsImageRestoreCount = 0;
+        let needsManifestOnlyCount = 0;
+        let anyRecentlyModified = false;
 
-        const liveMatch = typeof injector.findLiveClmShortcutMatch === 'function'
-          ? injector.findLiveClmShortcutMatch(entry)
-          : null;
-        if (liveMatch && liveMatch.needsManifestUpdate) {
-          needsRestoreCount++;
-          continue;
-        }
-
-        const expectedPath = liveMatch ? liveMatch.imagePath : injector.resolveTargetImagePath(entry);
-        if (!expectedPath) {
-          continue;
-        }
-
-        const parentDir = path.dirname(expectedPath);
-        const isClmImagesDir = path.resolve(parentDir).toLowerCase() === path.resolve(injector.clmImagesDir).toLowerCase();
-        if (!fs.existsSync(parentDir) && !(isClmImagesDir && fs.existsSync(injector.altCustomLibraryDir))) {
-          continue;
-        }
-
-        if (!fs.existsSync(expectedPath)) {
-          needsRestoreCount++;
-          continue;
-        }
-
-        try {
-          const diskStat = fs.statSync(expectedPath);
-          const vaultStat = entry.coverPath && fs.existsSync(entry.coverPath) ? fs.statSync(entry.coverPath) : null;
-          if (vaultStat && Math.abs(diskStat.size - vaultStat.size) > 64) {
-            needsRestoreCount++;
+        for (const entry of entries) {
+          const status = injector.getCoverRestoreStatus(entry);
+          if (!status.active) continue;
+          if (status.recentlyModified) anyRecentlyModified = true;
+          if (status.needsImageRestore) {
+            needsImageRestoreCount++;
+          } else if (status.needsManifestUpdate) {
+            needsManifestOnlyCount++;
           }
-        } catch (e) {}
+        }
+        return { needsImageRestoreCount, needsManifestOnlyCount, anyRecentlyModified };
+      };
+
+      let scan = inspectEntries();
+
+      // Settle window: if Steam/Xbox App wrote to manifests or covers within the last 5s,
+      // wait 6s so it finishes writing default icons before we restore Vault covers.
+      if (scan.needsImageRestoreCount > 0 && scan.anyRecentlyModified && reason !== 'post_settle_restore') {
+        if (reason === 'cli_restore') {
+          console.log('[Watcher] Detected active Xbox/Steam icon write — waiting 6s for writes to settle...');
+          await new Promise(r => setTimeout(r, 6000));
+          scan = inspectEntries();
+        } else {
+          if (this.debounceTimer) clearTimeout(this.debounceTimer);
+          console.log(`[Watcher] Detected active Xbox/Steam write (${scan.needsImageRestoreCount} cover(s)) — deferring 6s to settle.`);
+          this.debounceTimer = setTimeout(() => {
+            this.debounceTimer = null;
+            this.executeSilentRestore('post_settle_restore');
+          }, 6000);
+          return { settling: true, total: entries.length, restored: 0 };
+        }
       }
 
-      if (needsRestoreCount === 0) {
+      const needsImmediateManifestFlush = !xboxRunning && scan.needsManifestOnlyCount > 0;
+      if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush) {
+        if (xboxRunning && scan.needsManifestOnlyCount > 0) {
+          this.scheduleDeferredRestore('pending_manifest_flush');
+        }
         return { total: entries.length, restored: 0 };
       }
 
-      console.log(`[Watcher] Detected ${needsRestoreCount} missing or overwritten covers. Shielding and restoring from Vault...`);
-      const result = await injector.restoreAllFromVault({ onlyMissing: true });
+      console.log(`[Watcher] Detected ${scan.needsImageRestoreCount} missing/overwritten cover(s) (xboxRunning=${xboxRunning}). Restoring from Vault...`);
+      const result = await injector.restoreAllFromVault({
+        onlyMissing: true,
+        skipManifestFlush: xboxRunning
+      });
+
+      if (result.manifestUpdatePending || (xboxRunning && typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0)) {
+        this.scheduleDeferredRestore('pending_manifest_flush');
+      }
+
+      let autoRefreshed = false;
+      if (result.restored > 0 && xboxRunning && config.get('autoRefreshXboxApp')) {
+        console.log('[Watcher] autoRefreshXboxApp enabled — refreshing Xbox PC App UI to display restored artwork.');
+        await injector.restartXboxApp();
+        autoRefreshed = true;
+      }
 
       if (result.restored > 0 && this.onRestoreCallback) {
-        this.onRestoreCallback({ reason, result, timestamp: new Date().toISOString() });
+        this.onRestoreCallback({
+          reason,
+          result,
+          xboxRunning,
+          autoRefreshed,
+          timestamp: new Date().toISOString()
+        });
       }
-      return result;
+      return { ...result, xboxRunning, autoRefreshed };
     } catch (err) {
       console.error('[Watcher] Error during auto-restore:', err.message);
       return { total: 0, restored: 0, error: err.message };

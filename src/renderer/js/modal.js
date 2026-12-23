@@ -830,7 +830,7 @@ window.ModalManager = {
       autoSyncNewGames: autoSyncNewCheck ? autoSyncNewCheck.checked : true,
       closeToTray: closeToTrayCheck ? closeToTrayCheck.checked : true,
       fseDefault: fseDefaultCheck ? fseDefaultCheck.checked : false,
-      autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : false
+      autoRefreshXboxApp: autoRefreshXboxCheck ? autoRefreshXboxCheck.checked : true
     };
 
     try {
@@ -1333,7 +1333,7 @@ window.ModalManager = {
 
       const fseDefaultCheck = document.getElementById('settingFseDefault');
       const autoRefreshXboxCheck = document.getElementById('settingAutoRefreshXbox');
-      if (autoRefreshXboxCheck) autoRefreshXboxCheck.checked = !!config.autoRefreshXboxApp;
+      if (autoRefreshXboxCheck) autoRefreshXboxCheck.checked = config.autoRefreshXboxApp !== false;
       const fseDesc = document.getElementById('settingFseDesc');
       try {
         if (window.api && window.api.isHandheld) {

@@ -277,7 +277,8 @@ class XboxAppInjector {
       await new Promise(r => setTimeout(r, 300));
       spawn('cmd.exe', ['/c', 'start', 'xbox:'], {
         detached: true,
-        stdio: 'ignore'
+        stdio: 'ignore',
+        windowsHide: true
       }).unref();
       return { success: true, message: 'Xbox PC App refreshed safely (Gaming Services untouched).' };
     } catch (err) {
@@ -804,7 +805,83 @@ class XboxAppInjector {
     return match ? match.imagePath : null;
   }
 
-  // Resolve the exact filesystem path that Xbox App expects for a game cover (live-manifest-first for shortcuts)
+  // Resolve a third-party provider entry's live imagePath from ThirdPartyLibraries\<prov>\<prov>.manifest (or .json)
+  // only when it resolves inside this.packagePath (never remote URLs or .exe/.ico).
+  findLiveProviderImagePath(game) {
+    if (!game) return null;
+    const launcher = (game.launcher || '').toLowerCase();
+    const provMap = {
+      steam: 'steam',
+      epic: 'epic',
+      gog: 'gog',
+      ubi: 'ubi',
+      ubisoft: 'ubi',
+      ea: 'ea',
+      bnet: 'bnet'
+    };
+    const provDirName = provMap[launcher];
+    if (!provDirName) return null;
+
+    const provDir = path.join(this.thirdPartyDir, provDirName);
+    const manifestCandidates = [
+      path.join(provDir, `${provDirName}.manifest`),
+      path.join(provDir, `${provDirName}.json`)
+    ];
+
+    const candidateIds = new Set();
+    const rawIds = [game.appId, game.originalId, game.externalPlatformId, game.id].filter(Boolean);
+    for (const r of rawIds) {
+      const s = String(r).toLowerCase().trim();
+      if (!s) continue;
+      candidateIds.add(s);
+      candidateIds.add(s.replace(/^(steam|epic|gog|ubi|ea|bnet)[_:]/, ''));
+    }
+    if (candidateIds.size === 0) return null;
+
+    const pkgPrefix = path.resolve(this.packagePath).toLowerCase() + path.sep;
+
+    for (const mPath of manifestCandidates) {
+      if (!fs.existsSync(mPath)) continue;
+      try {
+        const raw = fs.readFileSync(mPath, 'utf8').trim().replace(/^\uFEFF/, '');
+        if (!raw) continue;
+        const root = JSON.parse(raw);
+        if (!root || !root.gameCache) continue;
+
+        let entries = [];
+        if (Array.isArray(root.gameCache.games)) {
+          entries = root.gameCache.games.map((v) => ({ ...v, _mapKey: v && v.id }));
+        } else if (Array.isArray(root.gameCache)) {
+          entries = root.gameCache.map((v) => ({ ...v, _mapKey: v && v.id }));
+        } else if (typeof root.gameCache === 'object') {
+          for (const [k, v] of Object.entries(root.gameCache)) {
+            if (k === 'version') continue;
+            if (v && typeof v === 'object') entries.push({ ...v, _mapKey: k });
+          }
+        }
+
+        for (const item of entries) {
+          const itemIds = [item.id, item._mapKey].filter(Boolean).map((v) => String(v).toLowerCase().trim());
+          const matched = itemIds.some((idVal) => {
+            if (candidateIds.has(idVal)) return true;
+            const stripped = idVal.replace(/^(steam|epic|gog|ubi|ea|bnet)[_:]/, '');
+            return candidateIds.has(stripped);
+          });
+          if (!matched) continue;
+          const rawImg = typeof item.imagePath === 'string' ? item.imagePath : '';
+          if (!rawImg || /^https?:\/\//i.test(rawImg.trim())) continue;
+          const normalized = this.normalizeXboxImagePath(rawImg, provDir);
+          if (normalized && path.resolve(normalized).toLowerCase().startsWith(pkgPrefix)) {
+            return normalized;
+          }
+        }
+      } catch (e) {}
+    }
+
+    return null;
+  }
+
+  // Resolve the exact filesystem path that Xbox App expects for a game cover (live-manifest-first)
   resolveTargetImagePath(game) {
     const launcher = (game.launcher || 'custom').toLowerCase();
     const safeId = vault.sanitizeIdentifier(game.id);
@@ -822,6 +899,11 @@ class XboxAppInjector {
       const activeClmPath = this.resolveClmActiveThumbnailPath(game);
       if (activeClmPath) {
         return activeClmPath;
+      }
+    } else {
+      const liveProviderPath = this.findLiveProviderImagePath(game);
+      if (liveProviderPath) {
+        return liveProviderPath;
       }
     }
 
@@ -1196,9 +1278,200 @@ class XboxAppInjector {
     return false;
   }
 
-  // Restore games from Vault directory entries (surgical when onlyMissing=true, handles re-added shortcuts & empty imagePaths)
+  // Inspect a single vaulted game's on-disk target cover and _v2.png / .jpg siblings
+  // to detect missing files, overwritten defaults (even same-size), pending manifest updates,
+  // and recent external writes (for settle debouncing).
+  getCoverRestoreStatus(entry) {
+    const result = {
+      active: false,
+      expectedPath: null,
+      liveMatch: null,
+      needsImageRestore: false,
+      needsManifestUpdate: false,
+      recentlyModified: false,
+      reason: null
+    };
+    if (!entry) return result;
+
+    if (!this.isGameActiveInXboxApp(entry)) {
+      return result;
+    }
+    result.active = true;
+
+    const launcher = (entry.launcher || '').toLowerCase();
+    const isCustomOrShortcut = launcher === 'shortcut' ||
+                               launcher === 'custom' ||
+                               entry.source === 'xbox_shortcut' ||
+                               entry.source === 'custom_manifest' ||
+                               entry.source === 'user_custom';
+
+    const liveMatch = isCustomOrShortcut ? this.findLiveClmShortcutMatch(entry) : null;
+    result.liveMatch = liveMatch;
+    if (liveMatch && liveMatch.needsManifestUpdate) {
+      result.needsManifestUpdate = true;
+    }
+
+    const expectedPath = liveMatch ? liveMatch.imagePath : this.resolveTargetImagePath(entry);
+    result.expectedPath = expectedPath;
+    if (!expectedPath) return result;
+
+    const parentDir = path.dirname(expectedPath);
+    const isClmImagesDir = path.resolve(parentDir).toLowerCase() === path.resolve(this.clmImagesDir).toLowerCase();
+    if (!fs.existsSync(parentDir) && !(isClmImagesDir && fs.existsSync(this.altCustomLibraryDir))) {
+      return result;
+    }
+
+    const vaultCoverPath = entry.coverPath && fs.existsSync(entry.coverPath)
+      ? entry.coverPath
+      : vault.getCoverPath(entry.gameId || entry.id || entry);
+    if (!vaultCoverPath || !fs.existsSync(vaultCoverPath)) {
+      return result;
+    }
+
+    const vaultStat = fs.statSync(vaultCoverPath);
+    const basePathWithoutExt = expectedPath.replace(/\.(png|jpg|jpeg)$/i, '');
+    const v2Path = `${basePathWithoutExt}_v2.png`;
+    const jpgPath = `${basePathWithoutExt}.jpg`;
+    const targetIsJpg = /\.(jpg|jpeg)$/i.test(expectedPath);
+
+    const nowMs = Date.now();
+    const ownWriteRecent = !!(this.lastWriteTime && (nowMs - this.lastWriteTime < 8000));
+    const checkRecentlyModified = (filePath) => {
+      if (ownWriteRecent || !filePath) return false;
+      try {
+        if (!fs.existsSync(filePath)) return false;
+        const st = fs.statSync(filePath);
+        return (nowMs - st.mtimeMs) < 5000;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    const provMap = { steam: 'steam', epic: 'epic', gog: 'gog', ubi: 'ubi', ubisoft: 'ubi', ea: 'ea', bnet: 'bnet' };
+    const provDirName = provMap[launcher];
+    if (provDirName) {
+      const provDir = path.join(this.thirdPartyDir, provDirName);
+      if (checkRecentlyModified(path.join(provDir, `${provDirName}.manifest`)) ||
+          checkRecentlyModified(path.join(provDir, `${provDirName}.json`))) {
+        result.recentlyModified = true;
+      }
+    }
+
+    const vaultBufCache = { png: null, jpg: null };
+    const getVaultPngBuf = () => {
+      if (!vaultBufCache.png) {
+        try { vaultBufCache.png = fs.readFileSync(vaultCoverPath); } catch (e) {}
+      }
+      return vaultBufCache.png;
+    };
+    const getVaultJpgBuf = () => {
+      if (vaultBufCache.jpg !== null) return vaultBufCache.jpg;
+      const vaultJpgPath = path.join(path.dirname(vaultCoverPath), 'cover.jpg');
+      if (fs.existsSync(vaultJpgPath)) {
+        try {
+          vaultBufCache.jpg = fs.readFileSync(vaultJpgPath);
+          return vaultBufCache.jpg;
+        } catch (e) {}
+      }
+      vaultBufCache.jpg = false;
+      return false;
+    };
+
+    const fileDiffersFromVaultBuf = (diskPath, expectedBuf, expectedSize) => {
+      const diskStat = fs.statSync(diskPath);
+      if (Math.abs(diskStat.size - expectedSize) > 64) {
+        return true;
+      }
+      if (expectedBuf) {
+        const diskBuf = fs.readFileSync(diskPath);
+        if (diskBuf.length !== expectedBuf.length || Buffer.compare(diskBuf, expectedBuf) !== 0) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // 1. Primary expectedPath check
+    let primaryStat = null;
+    if (!fs.existsSync(expectedPath)) {
+      result.needsImageRestore = true;
+      result.reason = 'missing_primary';
+    } else {
+      try {
+        primaryStat = fs.statSync(expectedPath);
+        if (checkRecentlyModified(expectedPath)) result.recentlyModified = true;
+        if (targetIsJpg) {
+          const vJpg = getVaultJpgBuf();
+          if (vJpg) {
+            if (fileDiffersFromVaultBuf(expectedPath, vJpg, vJpg.length)) {
+              result.needsImageRestore = true;
+              result.reason = 'mismatch_primary_jpg';
+            }
+          } else if (primaryStat.mtimeMs > vaultStat.mtimeMs + 2000 && !ownWriteRecent) {
+            result.needsImageRestore = true;
+            result.reason = 'newer_primary_jpg';
+          }
+        } else {
+          if (Math.abs(primaryStat.size - vaultStat.size) > 64) {
+            result.needsImageRestore = true;
+            result.reason = 'size_mismatch_primary';
+          } else {
+            const vPng = getVaultPngBuf();
+            if (vPng && fileDiffersFromVaultBuf(expectedPath, vPng, vPng.length)) {
+              result.needsImageRestore = true;
+              result.reason = 'bytes_mismatch_primary';
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 2. Sibling _v2.png check (Xbox App ImageComponentHelper reads _v2.png when present)
+    if (!targetIsJpg && fs.existsSync(v2Path)) {
+      try {
+        if (checkRecentlyModified(v2Path)) result.recentlyModified = true;
+        if (!result.needsImageRestore) {
+          const v2Stat = fs.statSync(v2Path);
+          if (Math.abs(v2Stat.size - vaultStat.size) > 64) {
+            result.needsImageRestore = true;
+            result.reason = 'size_mismatch_v2';
+          } else {
+            const vPng = getVaultPngBuf();
+            if (vPng && fileDiffersFromVaultBuf(v2Path, vPng, vPng.length)) {
+              result.needsImageRestore = true;
+              result.reason = 'bytes_mismatch_v2';
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 3. Sibling .jpg check
+    if (!targetIsJpg && fs.existsSync(jpgPath)) {
+      try {
+        const jpgStat = fs.statSync(jpgPath);
+        if (checkRecentlyModified(jpgPath)) result.recentlyModified = true;
+        if (!result.needsImageRestore) {
+          const vJpg = getVaultJpgBuf();
+          if (vJpg) {
+            if (fileDiffersFromVaultBuf(jpgPath, vJpg, vJpg.length)) {
+              result.needsImageRestore = true;
+              result.reason = 'mismatch_sibling_jpg';
+            }
+          } else if (primaryStat && jpgStat.mtimeMs > primaryStat.mtimeMs + 2000 && jpgStat.mtimeMs > vaultStat.mtimeMs + 2000) {
+            result.needsImageRestore = true;
+            result.reason = 'newer_sibling_jpg';
+          }
+        }
+      } catch (e) {}
+    }
+
+    return result;
+  }
+
+  // Restore games from Vault directory entries (surgical when onlyMissing=true, handles re-added shortcuts, _v2.png/.jpg siblings & live overwrites)
   async restoreAllFromVault(options = {}) {
-    const { onlyMissing = false } = (typeof options === 'object' && options !== null) ? options : {};
+    const { onlyMissing = false, skipManifestFlush = false } = (typeof options === 'object' && options !== null) ? options : {};
     this.ensureDirectories();
     this.lastWriteTime = Date.now();
 
@@ -1206,6 +1479,7 @@ class XboxAppInjector {
     console.log(`[Injector] Checking ${entries.length} Vault entries for Xbox App restore (onlyMissing=${onlyMissing})...`);
     let restored = 0;
     let manifestUpdatePending = false;
+    const xboxRunning = await this.isXboxAppRunningAsync();
 
     for (const entry of entries) {
       try {
@@ -1221,36 +1495,23 @@ class XboxAppInjector {
             executableName: entry.executableName || '',
             shortcutManifestPath: entry.shortcutManifestPath || null,
             manifestEntryKey: entry.manifestEntryKey || null,
-            targetImagePath: entry.targetImagePath || null
+            targetImagePath: entry.targetImagePath || null,
+            coverPath: entry.coverPath || null
           };
 
-          if (!this.isGameActiveInXboxApp(gameStub)) {
+          const status = this.getCoverRestoreStatus(gameStub);
+          if (!status.active) {
             console.log(`[Injector] Skipping restore for removed/uninstalled Xbox App title "${gameStub.title}" (${gameStub.id})`);
             continue;
           }
 
-          const liveMatch = this.findLiveClmShortcutMatch(gameStub);
-          const expectedPath = liveMatch ? liveMatch.imagePath : this.resolveTargetImagePath(gameStub);
-          if (!expectedPath) continue;
+          if (!status.expectedPath) continue;
 
-          const parentDir = path.dirname(expectedPath);
-          const isClmImagesDir = path.resolve(parentDir).toLowerCase() === path.resolve(this.clmImagesDir).toLowerCase();
-          if (!fs.existsSync(parentDir) && !(isClmImagesDir && fs.existsSync(this.altCustomLibraryDir))) {
+          if (onlyMissing && !status.needsImageRestore && (!status.needsManifestUpdate || xboxRunning)) {
+            if (status.needsManifestUpdate && xboxRunning) {
+              manifestUpdatePending = true;
+            }
             continue;
-          }
-
-          if (onlyMissing && !(liveMatch && liveMatch.needsManifestUpdate)) {
-            try {
-              if (fs.existsSync(expectedPath)) {
-                const diskStat = fs.statSync(expectedPath);
-                const vaultCoverPath = vault.getCoverPath(entry.gameId);
-                const vaultStat = fs.existsSync(vaultCoverPath) ? fs.statSync(vaultCoverPath) : null;
-                const sizeMatches = vaultStat ? Math.abs(diskStat.size - vaultStat.size) <= 64 : diskStat.size > 500;
-                if (sizeMatches) {
-                  continue;
-                }
-              }
-            } catch (e) {}
           }
 
           const res = this.injectGame(gameStub, { skipCacheClear: true });
@@ -1263,7 +1524,7 @@ class XboxAppInjector {
       await new Promise(r => setImmediate(r));
     }
 
-    if (!(await this.isXboxAppRunningAsync())) {
+    if (!skipManifestFlush && !xboxRunning) {
       await this.flushPendingManifestUpdates();
     }
     if (restored > 0) {

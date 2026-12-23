@@ -222,20 +222,6 @@ class VaultManager {
       }
     }
 
-    // Fallback 4: check if the game has an active targetImagePath or currentThumbnail already on disk!
-    // Read-only check: NEVER create rogue Vault folders without metadata.json during getCoverPath()/hasCover().
-    if (typeof gameIdOrGame === 'object') {
-      const activeThumbnail = gameIdOrGame.currentThumbnail || gameIdOrGame.targetImagePath;
-      if (activeThumbnail && typeof activeThumbnail === 'string' && fs.existsSync(activeThumbnail) && !activeThumbnail.toLowerCase().endsWith('.exe')) {
-        try {
-          const stats = fs.statSync(activeThumbnail);
-          if (stats.size > 500) {
-            return activeThumbnail;
-          }
-        } catch (e) {}
-      }
-    }
-
     return pngPath;
   }
 
