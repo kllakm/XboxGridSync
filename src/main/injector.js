@@ -247,12 +247,11 @@ class XboxAppInjector {
   }
 
   terminateXboxProcesses() {
-    console.log('[Injector] Closing Xbox App UI & FT processes (including child WebView2)...');
+    console.log('[Injector] Closing Xbox App UI & FT processes...');
     try {
       const { spawnSync } = require('child_process');
       spawnSync('taskkill.exe', [
         '/F',
-        '/T',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
         '/IM', 'XboxPcAppCE.exe',
@@ -266,18 +265,32 @@ class XboxAppInjector {
   }
 
   async terminateXboxProcessesAsync() {
-    console.log('[Injector] Closing Xbox App UI & FT processes (async, including child WebView2)...');
+    console.log('[Injector] Closing Xbox App UI & FT processes (async)...');
     return new Promise((resolve) => {
       const { execFile } = require('child_process');
       execFile('taskkill.exe', [
         '/F',
-        '/T',
         '/IM', 'XboxPcApp.exe',
         '/IM', 'Xbox.exe',
         '/IM', 'XboxPcAppCE.exe',
         '/IM', 'XboxPcAppFeO.exe',
         '/IM', 'XboxPcAppFT.exe'
       ], { windowsHide: true, timeout: 5000 }, () => {
+        resolve({ success: true });
+      });
+    });
+  }
+
+  // Stop ONLY msedgewebview2.exe processes belonging to Microsoft.GamingApp_8wekyb3d8bbwe
+  // (never use taskkill /T, which would also kill apps/games launched from the Xbox App).
+  async terminateXboxWebView2Async() {
+    return new Promise((resolve) => {
+      const { execFile } = require('child_process');
+      const psCmd = "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -like '*Microsoft.GamingApp_8wekyb3d8bbwe*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+      execFile('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psCmd], {
+        windowsHide: true,
+        timeout: 4000
+      }, () => {
         resolve({ success: true });
       });
     });
@@ -337,7 +350,8 @@ class XboxAppInjector {
     try {
       await this.terminateXboxProcessesAsync();
       await this.waitForXboxUiExit(3500);
-      // Allow child WebView2 processes to fully release file locks on EBWebView HTTP cache files
+      await this.terminateXboxWebView2Async();
+      // Allow Xbox WebView2 processes to fully release file locks on EBWebView HTTP cache files
       await new Promise(r => setTimeout(r, 350));
       await this.flushPendingManifestUpdates();
       await this.clearImageCache({ allowWebViewHttpCache: true });
@@ -1437,8 +1451,12 @@ class XboxAppInjector {
       const vaultJpgPath = path.join(path.dirname(vaultCoverPath), 'cover.jpg');
       if (fs.existsSync(vaultJpgPath)) {
         try {
-          vaultBufCache.jpg = fs.readFileSync(vaultJpgPath);
-          return vaultBufCache.jpg;
+          const buf = fs.readFileSync(vaultJpgPath);
+          // Only treat cover.jpg as a JPEG cache if it actually starts with JPEG magic bytes (FF D8)
+          if (buf.length > 4 && buf[0] === 0xFF && buf[1] === 0xD8) {
+            vaultBufCache.jpg = buf;
+            return vaultBufCache.jpg;
+          }
         } catch (e) {}
       }
       vaultBufCache.jpg = false;

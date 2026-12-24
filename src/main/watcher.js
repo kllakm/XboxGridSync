@@ -8,6 +8,7 @@ const steamBridge = require('./steamBridge');
 
 const PROVIDER_DIRS = ['steam', 'epic', 'gog', 'ea', 'ubi', 'bnet'];
 const PROVIDER_LAUNCHERS = new Set(['STEAM', 'EPIC', 'GOG', 'EA', 'UBISOFT', 'BNET']);
+const HEADLESS_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
 
 class BackgroundWatcher {
   constructor() {
@@ -30,6 +31,31 @@ class BackgroundWatcher {
     this.failedAutoSyncIds = new Set();
     this.onRestoreCallback = null;
     this.onNewGamesCallback = null;
+  }
+
+  _getHeadlessRefreshMarkerPath() {
+    return path.join(config.baseDir, 'last_headless_refresh.txt');
+  }
+
+  _canHeadlessRefresh() {
+    try {
+      const marker = this._getHeadlessRefreshMarkerPath();
+      if (!fs.existsSync(marker)) return true;
+      const ts = parseInt(fs.readFileSync(marker, 'utf8').trim(), 10);
+      if (!Number.isFinite(ts) || ts <= 0) return true;
+      return (Date.now() - ts) >= HEADLESS_REFRESH_COOLDOWN_MS;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  _recordHeadlessRefresh() {
+    try {
+      if (!fs.existsSync(config.baseDir)) {
+        fs.mkdirSync(config.baseDir, { recursive: true });
+      }
+      fs.writeFileSync(this._getHeadlessRefreshMarkerPath(), String(Date.now()), 'utf8');
+    } catch (e) {}
   }
 
   isXboxAppRunning() {
@@ -379,7 +405,15 @@ class BackgroundWatcher {
         }
       }
 
-      const shouldCloseAndRefresh = xboxRunning && !!config.get('autoRefreshXboxApp') && (scan.needsImageRestoreCount > 0 || scan.needsManifestOnlyCount > 0);
+      // NEVER close/reopen the Xbox PC App from the live GUI watcher.
+      // Only headless Task Scheduler runs (cli_restore) may close-before-restore, gated by a 10-minute cooldown.
+      const shouldCloseAndRefresh =
+        reason === 'cli_restore' &&
+        xboxRunning &&
+        !!config.get('autoRefreshXboxApp') &&
+        scan.needsImageRestoreCount > 0 &&
+        this._canHeadlessRefresh();
+
       const needsImmediateManifestFlush = !xboxRunning && scan.needsManifestOnlyCount > 0;
       if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush && !shouldCloseAndRefresh) {
         if (xboxRunning && scan.needsManifestOnlyCount > 0) {
@@ -392,17 +426,21 @@ class BackgroundWatcher {
       let autoRefreshed = false;
 
       if (shouldCloseAndRefresh) {
-        // Close Xbox PC App + child WebView2 FIRST so Home-page recent tiles release locks before restoring covers & purging caches
+        // Close Xbox PC App UI + ONLY Xbox's own WebView2 processes FIRST so Home-page recent tiles release locks
         console.log(`[Watcher] Closing Xbox PC App before restoring ${scan.needsImageRestoreCount} cover(s) and refreshing caches...`);
         try {
           await injector.terminateXboxProcessesAsync();
           await injector.waitForXboxUiExit(3500);
+          if (typeof injector.terminateXboxWebView2Async === 'function') {
+            await injector.terminateXboxWebView2Async();
+          }
           await new Promise(r => setTimeout(r, 350));
           result = await injector.restoreAllFromVault({
             onlyMissing: true,
             skipManifestFlush: false
           });
           await injector.clearImageCache({ allowWebViewHttpCache: true });
+          this._recordHeadlessRefresh();
           await new Promise(r => setTimeout(r, 400));
         } finally {
           // Always relaunch Xbox PC App cleanly even if restore encountered an error
