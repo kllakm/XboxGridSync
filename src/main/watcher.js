@@ -8,7 +8,6 @@ const steamBridge = require('./steamBridge');
 
 const PROVIDER_DIRS = ['steam', 'epic', 'gog', 'ea', 'ubi', 'bnet'];
 const PROVIDER_LAUNCHERS = new Set(['STEAM', 'EPIC', 'GOG', 'EA', 'UBISOFT', 'BNET']);
-const HEADLESS_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
 
 class BackgroundWatcher {
   constructor() {
@@ -31,31 +30,6 @@ class BackgroundWatcher {
     this.failedAutoSyncIds = new Set();
     this.onRestoreCallback = null;
     this.onNewGamesCallback = null;
-  }
-
-  _getHeadlessRefreshMarkerPath() {
-    return path.join(config.baseDir, 'last_headless_refresh.txt');
-  }
-
-  _canHeadlessRefresh() {
-    try {
-      const marker = this._getHeadlessRefreshMarkerPath();
-      if (!fs.existsSync(marker)) return true;
-      const ts = parseInt(fs.readFileSync(marker, 'utf8').trim(), 10);
-      if (!Number.isFinite(ts) || ts <= 0) return true;
-      return (Date.now() - ts) >= HEADLESS_REFRESH_COOLDOWN_MS;
-    } catch (e) {
-      return true;
-    }
-  }
-
-  _recordHeadlessRefresh() {
-    try {
-      if (!fs.existsSync(config.baseDir)) {
-        fs.mkdirSync(config.baseDir, { recursive: true });
-      }
-      fs.writeFileSync(this._getHeadlessRefreshMarkerPath(), String(Date.now()), 'utf8');
-    } catch (e) {}
   }
 
   isXboxAppRunning() {
@@ -361,19 +335,24 @@ class BackgroundWatcher {
         return { skipped: true, total: 0, restored: 0, steamBridge: steamBridgeResult };
       }
 
-      // 1. Inspect active vaulted covers (including _v2.png / .jpg siblings) for missing or overwritten artwork
-      const entries = vault.getAllVaultEntries();
-      if (!entries || entries.length === 0) {
+      // 1. Inspect deduplicated active vaulted covers (newest cover wins per expectedPath on disk)
+      const activeEntries = typeof injector.getActiveRestoreEntries === 'function'
+        ? injector.getActiveRestoreEntries()
+        : vault.getAllVaultEntries().map((entry) => ({ entry, gameStub: entry, status: injector.getCoverRestoreStatus(entry) })).filter((item) => item.status.active);
+      if (!activeEntries || activeEntries.length === 0) {
         return { total: 0, restored: 0, steamBridge: steamBridgeResult };
       }
 
       const inspectEntries = () => {
+        const list = typeof injector.getActiveRestoreEntries === 'function'
+          ? injector.getActiveRestoreEntries()
+          : activeEntries;
         let needsImageRestoreCount = 0;
         let needsManifestOnlyCount = 0;
         let anyRecentlyModified = false;
 
-        for (const entry of entries) {
-          const status = injector.getCoverRestoreStatus(entry);
+        for (const item of list) {
+          const status = item.status || injector.getCoverRestoreStatus(item.gameStub || item.entry);
           if (!status.active) continue;
           if (status.recentlyModified) anyRecentlyModified = true;
           if (status.needsImageRestore) {
@@ -382,7 +361,7 @@ class BackgroundWatcher {
             needsManifestOnlyCount++;
           }
         }
-        return { needsImageRestoreCount, needsManifestOnlyCount, anyRecentlyModified };
+        return { needsImageRestoreCount, needsManifestOnlyCount, anyRecentlyModified, total: list.length };
       };
 
       let scan = inspectEntries();
@@ -401,61 +380,26 @@ class BackgroundWatcher {
             this.debounceTimer = null;
             this.executeSilentRestore('post_settle_restore');
           }, 6000);
-          return { settling: true, total: entries.length, restored: 0 };
+          return { settling: true, total: scan.total, restored: 0 };
         }
       }
 
-      // NEVER close/reopen the Xbox PC App from the live GUI watcher.
-      // Only headless Task Scheduler runs (cli_restore) may close-before-restore, gated by a 10-minute cooldown.
-      const shouldCloseAndRefresh =
-        reason === 'cli_restore' &&
-        xboxRunning &&
-        !!config.get('autoRefreshXboxApp') &&
-        scan.needsImageRestoreCount > 0 &&
-        this._canHeadlessRefresh();
-
       const needsImmediateManifestFlush = !xboxRunning && scan.needsManifestOnlyCount > 0;
-      if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush && !shouldCloseAndRefresh) {
+      if (scan.needsImageRestoreCount === 0 && !needsImmediateManifestFlush) {
         if (xboxRunning && scan.needsManifestOnlyCount > 0) {
           this.scheduleDeferredRestore('pending_manifest_flush');
         }
-        return { total: entries.length, restored: 0, steamBridge: steamBridgeResult };
+        return { total: scan.total, restored: 0, steamBridge: steamBridgeResult };
       }
 
-      let result;
-      let autoRefreshed = false;
+      // Background checks and Task Scheduler restore covers silently on disk and NEVER close or restart the Xbox PC App.
+      console.log(`[Watcher] Detected ${scan.needsImageRestoreCount} missing/overwritten cover(s) (xboxRunning=${xboxRunning}). Restoring silently from Vault...`);
+      const result = await injector.restoreAllFromVault({
+        onlyMissing: true,
+        skipManifestFlush: xboxRunning
+      });
 
-      if (shouldCloseAndRefresh) {
-        // Close Xbox PC App UI + ONLY Xbox's own WebView2 processes FIRST so Home-page recent tiles release locks
-        console.log(`[Watcher] Closing Xbox PC App before restoring ${scan.needsImageRestoreCount} cover(s) and refreshing caches...`);
-        try {
-          await injector.terminateXboxProcessesAsync();
-          await injector.waitForXboxUiExit(3500);
-          if (typeof injector.terminateXboxWebView2Async === 'function') {
-            await injector.terminateXboxWebView2Async();
-          }
-          await new Promise(r => setTimeout(r, 350));
-          result = await injector.restoreAllFromVault({
-            onlyMissing: true,
-            skipManifestFlush: false
-          });
-          await injector.clearImageCache({ allowWebViewHttpCache: true });
-          this._recordHeadlessRefresh();
-          await new Promise(r => setTimeout(r, 400));
-        } finally {
-          // Always relaunch Xbox PC App cleanly even if restore encountered an error
-          await injector.launchXboxApp();
-          autoRefreshed = true;
-        }
-      } else {
-        console.log(`[Watcher] Detected ${scan.needsImageRestoreCount} missing/overwritten cover(s) (xboxRunning=${xboxRunning}). Restoring from Vault...`);
-        result = await injector.restoreAllFromVault({
-          onlyMissing: true,
-          skipManifestFlush: xboxRunning
-        });
-      }
-
-      if (result.manifestUpdatePending || (!autoRefreshed && xboxRunning && typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0)) {
+      if (result.manifestUpdatePending || (xboxRunning && typeof injector.getPendingManifestUpdates === 'function' && injector.getPendingManifestUpdates().length > 0)) {
         this.scheduleDeferredRestore('pending_manifest_flush');
       }
 
@@ -464,11 +408,11 @@ class BackgroundWatcher {
           reason,
           result,
           xboxRunning,
-          autoRefreshed,
+          autoRefreshed: false,
           timestamp: new Date().toISOString()
         });
       }
-      return { ...result, xboxRunning, autoRefreshed, steamBridge: steamBridgeResult };
+      return { ...result, xboxRunning, autoRefreshed: false, steamBridge: steamBridgeResult };
     } catch (err) {
       console.error('[Watcher] Error during auto-restore:', err.message);
       return { total: 0, restored: 0, error: err.message };

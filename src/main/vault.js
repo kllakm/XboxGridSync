@@ -190,11 +190,10 @@ class VaultManager {
             for (const d of dirs) {
               if (d.isDirectory()) {
                 const dNameLower = d.name.toLowerCase();
-                // Match custom_<safeTitle>_* or shortcut_<safeTitle> or <safeTitle>
-                if (dNameLower.startsWith(`custom_${safeTitle}_`    ) ||
-                    dNameLower.startsWith(`shortcut_${safeTitle}`) ||
-                    dNameLower === safeTitle ||
-                    dNameLower.includes(safeTitle)) {
+                // Match custom_<safeTitle>_*, shortcut_<safeTitle>, or exact <safeTitle> (never loose substring .includes())
+                if (dNameLower.startsWith(`custom_${safeTitle}_`) ||
+                    dNameLower === `shortcut_${safeTitle}` ||
+                    dNameLower === safeTitle) {
                   const candidateDir = path.join(this.vaultDir, d.name);
                   const cPng = path.join(candidateDir, 'cover.png');
                   if (fs.existsSync(cPng)) {
@@ -337,12 +336,103 @@ class VaultManager {
       fs.renameSync(tmpJpg, coverJpgPath);
       fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2), 'utf8');
       fs.renameSync(tmpMeta, metaPath);
+      this._pruneDuplicateVaultFolders(vKey, meta);
       console.log(`[Vault] Stored 1:1 square PNG cover in ${vKey} (${pngBuffer.length} bytes)`);
       return coverPngPath;
     } catch (err) {
       console.error(`[Vault] Failed to save cover:`, err.message);
       throw err;
     }
+  }
+
+  // Remove stale duplicate Vault folders representing the same game/shortcut
+  // so an older saved cover can never overwrite the user's latest choice.
+  _pruneDuplicateVaultFolders(keepKey, keepMeta = {}) {
+    if (!keepKey || !fs.existsSync(this.vaultDir)) return 0;
+
+    const normTarget = typeof keepMeta.targetImagePath === 'string' && keepMeta.targetImagePath.trim()
+      ? path.resolve(keepMeta.targetImagePath.trim()).toLowerCase()
+      : '';
+    const normOrigId = keepMeta.originalId ? String(keepMeta.originalId).trim().toLowerCase().replace(/[{}]/g, '') : '';
+    const normGameId = keepMeta.gameId ? String(keepMeta.gameId).trim().toLowerCase().replace(/[{}]/g, '') : '';
+    const keepLauncher = String(keepMeta.launcher || '').toUpperCase();
+    const keepSource = String(keepMeta.source || '').toLowerCase();
+    const isCustomOrShortcut =
+      keepLauncher === 'SHORTCUT' ||
+      keepLauncher === 'CUSTOM' ||
+      keepSource === 'xbox_shortcut' ||
+      keepSource === 'custom_manifest' ||
+      keepSource === 'user_custom';
+    const normTitle = keepMeta.title ? String(keepMeta.title).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    const validTitle = isCustomOrShortcut && normTitle.length >= 2 && !['game', 'custom', 'shortcut', 'app'].includes(normTitle);
+
+    let removedCount = 0;
+    const removedKeys = new Set();
+
+    try {
+      const subdirs = fs.readdirSync(this.vaultDir, { withFileTypes: true });
+      for (const d of subdirs) {
+        if (!d.isDirectory() || d.name === keepKey) continue;
+        const folderPath = path.join(this.vaultDir, d.name);
+        const metaPath = path.join(folderPath, 'metadata.json');
+        if (!fs.existsSync(metaPath)) continue;
+
+        let otherMeta = null;
+        try {
+          otherMeta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        } catch (e) {
+          continue;
+        }
+        if (!otherMeta || typeof otherMeta !== 'object') continue;
+
+        const oTarget = typeof otherMeta.targetImagePath === 'string' && otherMeta.targetImagePath.trim()
+          ? path.resolve(otherMeta.targetImagePath.trim()).toLowerCase()
+          : '';
+        const oOrigId = otherMeta.originalId ? String(otherMeta.originalId).trim().toLowerCase().replace(/[{}]/g, '') : '';
+        const oGameId = otherMeta.gameId ? String(otherMeta.gameId).trim().toLowerCase().replace(/[{}]/g, '') : '';
+        const oLauncher = String(otherMeta.launcher || '').toUpperCase();
+        const oSource = String(otherMeta.source || '').toLowerCase();
+        const oIsCustom =
+          oLauncher === 'SHORTCUT' ||
+          oLauncher === 'CUSTOM' ||
+          oSource === 'xbox_shortcut' ||
+          oSource === 'custom_manifest' ||
+          oSource === 'user_custom';
+        const oTitle = otherMeta.title ? String(otherMeta.title).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+
+        const sameTarget = normTarget && oTarget && normTarget === oTarget;
+        const sameOrigId = normOrigId && oOrigId && normOrigId === oOrigId;
+        const sameGameId = normGameId && oGameId && normGameId === oGameId;
+        const sameCustomTitle = validTitle && oIsCustom && oTitle && oTitle === normTitle;
+
+        if (sameTarget || sameOrigId || sameGameId || sameCustomTitle) {
+          try {
+            fs.rmSync(folderPath, { recursive: true, force: true });
+            removedKeys.add(this.sanitizeIdentifier(d.name));
+            removedCount++;
+            console.log(`[Vault] Pruned stale duplicate folder "${d.name}" (replaced by "${keepKey}").`);
+          } catch (rmErr) {
+            console.warn(`[Vault] Could not prune duplicate folder "${d.name}":`, rmErr.message);
+          }
+        }
+      }
+
+      if (removedKeys.size > 0) {
+        let changed = false;
+        for (const [instId, mapped] of Object.entries(this.shortcutMappings)) {
+          if (mapped && mapped.persistentKey && removedKeys.has(this.sanitizeIdentifier(mapped.persistentKey))) {
+            mapped.persistentKey = keepKey;
+            mapped.updatedAt = new Date().toISOString();
+            changed = true;
+          }
+        }
+        if (changed) this.saveShortcutMappings();
+      }
+    } catch (err) {
+      console.warn('[Vault] Error pruning duplicate vault folders:', err.message);
+    }
+
+    return removedCount;
   }
 
   removeCover(gameIdOrGame) {

@@ -64,13 +64,9 @@ if (isSilentRestore) {
           const failedList = Array.isArray(result.failedTitles) && result.failedTitles.length > 0
             ? ` failed=[${result.failedTitles.map(f => `${f.title}: ${f.error}`).join('; ')}]`
             : '';
-          const msg = `Restored ${result.restored}/${result.total} cover(s) (xboxRunning=${!!result.xboxRunning}, autoRefreshed=${!!result.autoRefreshed}).${bridgeInfo}${restoredList}${failedList}`;
+          const msg = `Restored ${result.restored}/${result.total} cover(s) (xboxRunning=${!!result.xboxRunning}).${bridgeInfo}${restoredList}${failedList}`;
           console.log(`[CLI] Silent restore complete: ${msg}`);
           appendSchedulerLog(msg);
-          if (result && result.autoRefreshed) {
-            // Allow detached xbox: relaunch to dispatch cleanly before exiting
-            await new Promise(r => setTimeout(r, 1200));
-          }
         }
       }
     } catch (err) {

@@ -1555,59 +1555,85 @@ class XboxAppInjector {
     return result;
   }
 
-  // Restore games from Vault directory entries (surgical when onlyMissing=true, handles re-added shortcuts, _v2.png/.jpg siblings & live overwrites)
+  // Return deduplicated active Vault entries keyed by resolved expectedPath on disk.
+  // When multiple Vault folders map to the same Xbox App cover file, the newest entry wins
+  // so stale duplicates can never ping-pong overwrite a user's chosen cover.
+  getActiveRestoreEntries() {
+    const entries = vault.getAllVaultEntries();
+    const byTarget = new Map();
+
+    const getEntryTimestamp = (entry) => {
+      if (entry && entry.savedAt) {
+        const parsed = Date.parse(entry.savedAt);
+        if (Number.isFinite(parsed) && parsed > 0) return parsed;
+      }
+      if (entry && entry.coverPath && fs.existsSync(entry.coverPath)) {
+        try {
+          return fs.statSync(entry.coverPath).mtimeMs;
+        } catch (e) {}
+      }
+      return 0;
+    };
+
+    for (const entry of entries) {
+      if (!vault.hasCover(entry.gameId)) continue;
+      const gameStub = {
+        id: entry.id || entry.gameId,
+        gameId: entry.gameId,
+        title: entry.title,
+        launcher: entry.launcher,
+        appId: entry.appId,
+        originalId: entry.originalId || null,
+        source: entry.source || ((entry.launcher || '').toLowerCase() === 'shortcut' ? 'xbox_shortcut' : null),
+        installPath: entry.installPath || '',
+        executableName: entry.executableName || '',
+        shortcutManifestPath: entry.shortcutManifestPath || null,
+        manifestEntryKey: entry.manifestEntryKey || null,
+        targetImagePath: entry.targetImagePath || null,
+        coverPath: entry.coverPath || null
+      };
+
+      const status = this.getCoverRestoreStatus(gameStub);
+      if (!status.active || !status.expectedPath) continue;
+
+      const targetKey = path.resolve(status.expectedPath).toLowerCase();
+      const ts = getEntryTimestamp(entry);
+      const existing = byTarget.get(targetKey);
+      if (!existing || ts > existing.ts) {
+        byTarget.set(targetKey, { entry, gameStub, status, ts });
+      }
+    }
+
+    return Array.from(byTarget.values());
+  }
+
+  // Restore games from Vault directory entries (surgical when onlyMissing=true, deduplicated so newest cover wins)
   async restoreAllFromVault(options = {}) {
     const { onlyMissing = false, skipManifestFlush = false } = (typeof options === 'object' && options !== null) ? options : {};
     this.ensureDirectories();
     this.lastWriteTime = Date.now();
 
-    const entries = vault.getAllVaultEntries();
-    console.log(`[Injector] Checking ${entries.length} Vault entries for Xbox App restore (onlyMissing=${onlyMissing})...`);
+    const activeEntries = this.getActiveRestoreEntries();
+    console.log(`[Injector] Checking ${activeEntries.length} active Vault entries for Xbox App restore (onlyMissing=${onlyMissing})...`);
     let restored = 0;
     const restoredTitles = [];
     const failedTitles = [];
     let manifestUpdatePending = false;
     const xboxRunning = await this.isXboxAppRunningAsync();
 
-    for (const entry of entries) {
+    for (const { entry, gameStub, status } of activeEntries) {
       try {
-        if (vault.hasCover(entry.gameId)) {
-          const gameStub = {
-            id: entry.id || entry.gameId,
-            gameId: entry.gameId,
-            title: entry.title,
-            launcher: entry.launcher,
-            appId: entry.appId,
-            originalId: entry.originalId || null,
-            source: entry.source || ((entry.launcher || '').toLowerCase() === 'shortcut' ? 'xbox_shortcut' : null),
-            installPath: entry.installPath || '',
-            executableName: entry.executableName || '',
-            shortcutManifestPath: entry.shortcutManifestPath || null,
-            manifestEntryKey: entry.manifestEntryKey || null,
-            targetImagePath: entry.targetImagePath || null,
-            coverPath: entry.coverPath || null
-          };
-
-          const status = this.getCoverRestoreStatus(gameStub);
-          if (!status.active) {
-            console.log(`[Injector] Skipping restore for removed/uninstalled Xbox App title "${gameStub.title}" (${gameStub.id})`);
-            continue;
+        if (onlyMissing && !status.needsImageRestore && (!status.needsManifestUpdate || xboxRunning)) {
+          if (status.needsManifestUpdate && xboxRunning) {
+            manifestUpdatePending = true;
           }
-
-          if (!status.expectedPath) continue;
-
-          if (onlyMissing && !status.needsImageRestore && (!status.needsManifestUpdate || xboxRunning)) {
-            if (status.needsManifestUpdate && xboxRunning) {
-              manifestUpdatePending = true;
-            }
-            continue;
-          }
-
-          const res = this.injectGame(gameStub, { skipCacheClear: true });
-          if (res.manifestUpdatePending) manifestUpdatePending = true;
-          restored++;
-          restoredTitles.push(gameStub.title || gameStub.id);
+          continue;
         }
+
+        const res = this.injectGame(gameStub, { skipCacheClear: true });
+        if (res.manifestUpdatePending) manifestUpdatePending = true;
+        restored++;
+        restoredTitles.push(gameStub.title || gameStub.id);
       } catch (err) {
         failedTitles.push({ title: entry.title || entry.gameId, error: err.message });
         console.warn(`[Injector] Failed restoring ${entry.gameId}:`, err.message);
@@ -1621,8 +1647,8 @@ class XboxAppInjector {
     if (restored > 0) {
       await this.clearImageCache();
     }
-    console.log(`[Injector] Restored ${restored}/${entries.length} covers.`);
-    return { total: entries.length, restored, manifestUpdatePending, restoredTitles, failedTitles };
+    console.log(`[Injector] Restored ${restored}/${activeEntries.length} covers.`);
+    return { total: activeEntries.length, restored, manifestUpdatePending, restoredTitles, failedTitles };
   }
 
   // Check whether an original cover backup (or Vault entry) exists for a game

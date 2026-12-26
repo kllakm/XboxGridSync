@@ -131,6 +131,7 @@ window.showToast = function (title, message, type = 'info', options = {}) {
 
 window.maybeShowXboxRefreshToast = async function (title, message, options = {}) {
   const manifestUpdatePending = !!(options && options.manifestUpdatePending);
+  const allowAutoRefresh = !!(options && options.allowAutoRefresh);
   let xboxRunning = false;
   try {
     if (window.api && window.api.getXboxProcessStatus) {
@@ -145,12 +146,14 @@ window.maybeShowXboxRefreshToast = async function (title, message, options = {})
   }
 
   let autoRefresh = false;
-  try {
-    if (window.api && window.api.getConfig) {
-      const cfg = await window.api.getConfig();
-      autoRefresh = !!(cfg && cfg.autoRefreshXboxApp);
-    }
-  } catch (e) {}
+  if (allowAutoRefresh) {
+    try {
+      if (window.api && window.api.getConfig) {
+        const cfg = await window.api.getConfig();
+        autoRefresh = !!(cfg && cfg.autoRefreshXboxApp);
+      }
+    } catch (e) {}
+  }
 
   if (autoRefresh) {
     try {
@@ -608,7 +611,7 @@ async function syncAllGames() {
       await window.maybeShowXboxRefreshToast(
         'Sync Completed!',
         `Successfully upgraded and protected ${succeeded}/${results.length} titles in the Xbox PC App.`,
-        { manifestUpdatePending: anyManifestPending }
+        { manifestUpdatePending: anyManifestPending, allowAutoRefresh: true }
       );
     }
   } catch (err) {
@@ -946,24 +949,12 @@ function initEventListeners() {
     mainCol.addEventListener('scroll', updateFseScrollState, { passive: true });
   }
 
-  // Auto-restore event from periodic Update Shield watcher
+  // Auto-restore event from periodic Update Shield watcher (NEVER restarts Xbox PC App)
   window.api.onAutoRestoreEvent((eventData) => {
     if (eventData && eventData.result && eventData.result.restored > 0) {
       const count = eventData.result.restored;
-      const msg = `Restored ${count} master cover${count === 1 ? '' : 's'} from Vault (${eventData.reason}).`;
-      if (eventData.autoRefreshed) {
-        window.showToast(
-          'Artwork Shield Protected',
-          `${msg} Xbox PC App UI refreshed.`,
-          'success'
-        );
-      } else {
-        window.maybeShowXboxRefreshToast(
-          'Artwork Shield Protected',
-          msg,
-          { manifestUpdatePending: !!eventData.result.manifestUpdatePending }
-        );
-      }
+      const msg = `Silently restored ${count} master cover${count === 1 ? '' : 's'} from Vault.`;
+      window.showToast('Artwork Shield Protected', msg, 'success');
       window.rescanLibrary({ silent: true });
     }
   });
